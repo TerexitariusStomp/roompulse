@@ -1,0 +1,217 @@
+{
+  "$defs": {
+    "ArtifactContent": {
+      "additionalProperties": false,
+      "description": "Unsigned artifact content.\n\n`created_bucket` is deliberately coarse. Exact event timestamps belong in private local\nstorage, not publishable artifacts.",
+      "properties": {
+        "artifact_type": {
+          "enum": [
+            "evidence_bundle",
+            "model_update",
+            "validation_attestation",
+            "catalog_snapshot",
+            "source_manifest",
+            "revocation"
+          ],
+          "title": "Artifact Type",
+          "type": "string"
+        },
+        "created_bucket": {
+          "title": "Created Bucket",
+          "type": "string"
+        },
+        "license": {
+          "title": "License",
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        },
+        "privacy": {
+          "$ref": "#/$defs/PrivacyMetadata"
+        },
+        "provenance": {
+          "$ref": "#/$defs/ProvenanceMetadata"
+        },
+        "publisher_pubkey": {
+          "title": "Publisher Pubkey",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "roompulse.artifact.v1",
+          "default": "roompulse.artifact.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact_type",
+        "created_bucket",
+        "publisher_pubkey",
+        "license",
+        "payload"
+      ],
+      "title": "ArtifactContent",
+      "type": "object"
+    },
+    "ArtifactSignature": {
+      "additionalProperties": false,
+      "properties": {
+        "signature": {
+          "title": "Signature",
+          "type": "string"
+        },
+        "signature_type": {
+          "const": "ed25519",
+          "default": "ed25519",
+          "title": "Signature Type",
+          "type": "string"
+        },
+        "signer_pubkey": {
+          "title": "Signer Pubkey",
+          "type": "string"
+        }
+      },
+      "required": [
+        "signer_pubkey",
+        "signature"
+      ],
+      "title": "ArtifactSignature",
+      "type": "object"
+    },
+    "PrivacyMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "classification": {
+          "const": "public-anonymized",
+          "default": "public-anonymized",
+          "title": "Classification",
+          "type": "string"
+        },
+        "epsilon": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Epsilon"
+        },
+        "privacy_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Privacy Unit"
+        },
+        "transformations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Transformations",
+          "type": "array"
+        }
+      },
+      "title": "PrivacyMetadata",
+      "type": "object"
+    },
+    "ProvenanceMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Algorithm"
+        },
+        "code_reference": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Reference"
+        },
+        "source_artifact_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Artifact Ids",
+          "type": "array"
+        },
+        "training_window": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Training Window"
+        },
+        "validation_method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Method"
+        }
+      },
+      "title": "ProvenanceMetadata",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "artifact_id": {
+      "title": "Artifact Id",
+      "type": "string"
+    },
+    "content": {
+      "$ref": "#/$defs/ArtifactContent"
+    },
+    "signatures": {
+      "items": {
+        "$ref": "#/$defs/ArtifactSignature"
+      },
+      "minItems": 1,
+      "title": "Signatures",
+      "type": "array"
+    }
+  },
+  "required": [
+    "content",
+    "artifact_id",
+    "signatures"
+  ],
+  "title": "SignedArtifact",
+  "type": "object"
+}

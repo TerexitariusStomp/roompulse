@@ -1,0 +1,46 @@
+"""Minimal local control-loop composition for simulation and future live adapters."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .playback import ControlResult, GuardedPlaybackOrchestrator
+from .policy import RuleBasedDJPolicy
+from .resource import ResourceGovernor, ResourceMode, snapshot_resources
+from .room_state import EnvironmentalContext, ZoneMetrics, estimate_room_state
+
+
+def run_control_step(
+    zones: list[ZoneMetrics],
+    context: EnvironmentalContext,
+    orchestrator: GuardedPlaybackOrchestrator,
+    policy: RuleBasedDJPolicy | None = None,
+    check_resources: bool = True,
+) -> dict[str, Any]:
+    policy = policy or RuleBasedDJPolicy()
+    state = estimate_room_state(zones, context)
+    decision = policy.decide(state, context)
+    resource_snapshot = snapshot_resources() if check_resources else None
+    resource_decision = ResourceGovernor().decide(resource_snapshot) if resource_snapshot else None
+
+    if resource_decision and resource_decision.mode == ResourceMode.CRITICAL:
+        result = ControlResult(
+            applied=False,
+            adapter=orchestrator.adapter.name,
+            detail="blocked because host resource mode is critical",
+            payload={"resource_mode": resource_decision.mode.value},
+        )
+    else:
+        result = orchestrator.apply(decision)
+
+    return {
+        "room_state": state.model_dump(mode="json"),
+        "decision": decision.model_dump(mode="json"),
+        "resource": resource_decision.model_dump(mode="json") if resource_decision else None,
+        "playback_result": {
+            "applied": result.applied,
+            "adapter": result.adapter,
+            "detail": result.detail,
+            "payload": result.payload,
+        },
+    }

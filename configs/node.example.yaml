@@ -1,0 +1,14 @@
+node_id: example-venue-node
+data_dir: ./var/roompulse
+strict_serverless: true
+publication_default: public-anonymized-only
+resource_budgets:
+  max_seed_kibps: 256
+  max_disk_mib: 2048
+  pause_when_host_busy: true
+trust:
+  require_signatures: true
+  accepted_signers: []
+agent_plugin:
+  default_scope: public-read
+  allow_venue_local_state: false

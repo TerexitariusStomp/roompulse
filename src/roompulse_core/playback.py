@@ -1,0 +1,130 @@
+"""Capability-aware playback adapter boundary."""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+import urllib.request
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any
+
+from .policy import PolicyDecision
+
+
+@dataclass(frozen=True)
+class PlaybackCapabilities:
+    query: bool = False
+    execute: bool = False
+    semantic_energy_control: bool = False
+    library_control: bool = False
+
+
+@dataclass(frozen=True)
+class ControlResult:
+    applied: bool
+    adapter: str
+    detail: str
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+class PlaybackAdapter(ABC):
+    name: str
+    capabilities: PlaybackCapabilities
+
+    @abstractmethod
+    def apply_intent(self, decision: PolicyDecision) -> ControlResult:
+        """Apply a policy decision or explain why it cannot be represented."""
+
+
+class SimulatedPlaybackAdapter(PlaybackAdapter):
+    name = "simulated-playback"
+    capabilities = PlaybackCapabilities(
+        query=True, execute=True, semantic_energy_control=True, library_control=True
+    )
+
+    def __init__(self) -> None:
+        self.intents: list[dict[str, Any]] = []
+
+    def apply_intent(self, decision: PolicyDecision) -> ControlResult:
+        intent = decision.model_dump(mode="json")
+        self.intents.append(intent)
+        return ControlResult(
+            applied=True,
+            adapter=self.name,
+            detail="intent recorded by simulated playback adapter",
+            payload=intent,
+        )
+
+
+class VirtualDJNetworkControlAdapter(PlaybackAdapter):
+    """Minimal official Network Control HTTP client.
+
+    This adapter intentionally exposes low-level `/query` and `/execute` primitives only.
+    Venue/DJ-specific VDJscript mappings must be configured and tested before any semantic
+    energy-control capability is enabled. It does not reverse engineer or redistribute
+    VirtualDJ functionality.
+    """
+
+    name = "virtualdj-network-control"
+    capabilities = PlaybackCapabilities(
+        query=True, execute=True, semantic_energy_control=False, library_control=False
+    )
+
+    def __init__(self, base_url: str = "http://127.0.0.1:8080", timeout: float = 1.5) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def _get(self, endpoint: str, command: str) -> str:
+        encoded = urllib.parse.urlencode({"command": command})
+        url = f"{self.base_url}/{endpoint}?{encoded}"
+        with urllib.request.urlopen(url, timeout=self.timeout) as response:
+            return response.read().decode("utf-8", errors="replace")
+
+    def query(self, command: str) -> str:
+        return self._get("query", command)
+
+    def execute(self, command: str) -> str:
+        return self._get("execute", command)
+
+    def apply_intent(self, decision: PolicyDecision) -> ControlResult:
+        return ControlResult(
+            applied=False,
+            adapter=self.name,
+            detail=(
+                "semantic energy control is not enabled; configure and validate explicit "
+                "VDJscript mappings before applying adaptive actions"
+            ),
+            payload={"requested_action": decision.action.value},
+        )
+
+
+class GuardedPlaybackOrchestrator:
+    """Enforce human confirmation and safety policy before adapter execution."""
+
+    def __init__(self, adapter: PlaybackAdapter):
+        self.adapter = adapter
+
+    def apply(self, decision: PolicyDecision) -> ControlResult:
+        if decision.requires_human_confirmation or (
+            decision.suppress_intensification and decision.intensity_delta > 0
+        ):
+            return ControlResult(
+                applied=False,
+                adapter=self.adapter.name,
+                detail="blocked by safety/human-confirmation gate",
+                payload={"action": decision.action.value},
+            )
+        return self.adapter.apply_intent(decision)
+
+
+def control_result_json(result: ControlResult) -> str:
+    return json.dumps(
+        {
+            "applied": result.applied,
+            "adapter": result.adapter,
+            "detail": result.detail,
+            "payload": result.payload,
+        },
+        sort_keys=True,
+    )
