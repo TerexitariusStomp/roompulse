@@ -532,3 +532,11 @@ def test_virtualdj_mapping_requires_explicit_commands():
     adapter = MappedVirtualDJAdapter(VirtualDJMappingConfig())
     decision = PolicyDecision(action=PolicyAction.MAINTAIN, intensity_delta=0, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next", rationale="test", confidence=1)
     assert adapter.apply_intent(decision).applied is False
+
+
+def test_mixxx_adapter_requires_explicit_mapping(monkeypatch):
+    from roompulse_core.mixxx_adapter import MixxxOSCAdapter
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+    adapter = MixxxOSCAdapter()
+    decision = PolicyDecision(action=PolicyAction.MAINTAIN, intensity_delta=0, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next", rationale="test", confidence=1)
+    assert adapter.apply_intent(decision).applied is False
