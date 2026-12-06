@@ -3,26 +3,95 @@
 from __future__ import annotations
 
 import json
+import math
 import socket
+import struct
 import time
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from .playback import ControlResult, PlaybackAdapter, PlaybackCapabilities
 from .policy import PolicyDecision
 
 
+def validate_osc_address(address: str) -> str:
+    if not address.startswith("/") or len(address) < 2:
+        raise ValueError("OSC address must be a non-empty absolute path beginning with '/'")
+    if address.endswith("/") or "//" in address:
+        raise ValueError("OSC address segments must be non-empty")
+    if any(ord(char) < 33 or ord(char) > 126 for char in address):
+        raise ValueError("OSC address must use printable ASCII without whitespace")
+    if any(char in address for char in "#*?,{}"):
+        raise ValueError("explicit OSC control addresses must not contain pattern-matching characters")
+    return address
+
+
+def _osc_string(value: str) -> bytes:
+    if "\x00" in value:
+        raise ValueError("OSC strings must not contain NUL")
+    try:
+        raw = value.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValueError("OSC strings must be ASCII") from exc
+    size = (len(raw) + 1 + 3) // 4 * 4
+    return raw + b"\0" * (size - len(raw))
+
+
+def encode_osc_message(address: str, arguments: list[int | float | str] | None = None) -> bytes:
+    """Encode one small OSC 1.0 message without importing a networking dependency."""
+    validate_osc_address(address)
+    tags = ""
+    encoded_arguments = []
+    for argument in arguments or []:
+        if isinstance(argument, bool):
+            raise TypeError("boolean OSC arguments are not supported by this adapter")
+        if isinstance(argument, int):
+            if not -(2**31) <= argument < 2**31:
+                raise ValueError("integer OSC argument outside int32 range")
+            tags += "i"
+            encoded_arguments.append(struct.pack(">i", argument))
+        elif isinstance(argument, float):
+            if not math.isfinite(argument):
+                raise ValueError("float OSC argument must be finite")
+            tags += "f"
+            encoded_arguments.append(struct.pack(">f", argument))
+        elif isinstance(argument, str):
+            tags += "s"
+            encoded_arguments.append(_osc_string(argument))
+        else:
+            raise TypeError("OSC arguments must be int, float, or str")
+    return _osc_string(address) + _osc_string("," + tags) + b"".join(encoded_arguments)
+
+
+class MixxxOSCCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    value: int | float | str | None = None
+
+    @field_validator("address")
+    @classmethod
+    def valid_address(cls, value: str) -> str:
+        return validate_osc_address(value)
+
+
 class MixxxCommandMapping(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    intensify_command: str | None = None
-    maintain_command: str | None = None
-    reduce_command: str | None = None
+    intensify_command: str | MixxxOSCCommand | None = None
+    maintain_command: str | MixxxOSCCommand | None = None
+    reduce_command: str | MixxxOSCCommand | None = None
 
     @classmethod
     def load(cls, path: str | Path) -> MixxxCommandMapping:
         return cls.model_validate(json.loads(Path(path).read_text()))
+
+
+def normalize_mixxx_command(command: str | MixxxOSCCommand) -> MixxxOSCCommand:
+    if isinstance(command, str):
+        return MixxxOSCCommand(address=command)
+    return command
 
 
 class MixxxOSCAdapter(PlaybackAdapter):
@@ -34,19 +103,33 @@ class MixxxOSCAdapter(PlaybackAdapter):
         self.port = port
         self.mapping = mapping
 
-    def send(self, command: str) -> None:
-        # Mixxx OSC convention is /[deck]/[command]; validation belongs in the operator config.
-        path = command if command.startswith("/") else f"/{command}"
+    def send(self, command: str | MixxxOSCCommand) -> None:
+        # Semantic validation belongs in the operator config; this validates only OSC wire format.
+        normalized = normalize_mixxx_command(command)
+        arguments = [] if normalized.value is None else [normalized.value]
+        packet = encode_osc_message(normalized.address, arguments)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.sendto(path.encode(), (self.host, self.port))
+            sock.sendto(packet, (self.host, self.port))
 
     def apply_intent(self, decision: PolicyDecision) -> ControlResult:
+        direction = 1 if decision.intensity_delta > 0 else -1 if decision.intensity_delta < 0 else 0
         command = {
             1: self.mapping.intensify_command if self.mapping else None,
             -1: self.mapping.reduce_command if self.mapping else None,
             0: self.mapping.maintain_command if self.mapping else None,
-        }[decision.intensity_delta]
+        }[direction]
         if not command:
             return ControlResult(False, self.name, "no explicit Mixxx OSC command configured", {"action": decision.action.value})
-        self.send(command)
-        return ControlResult(True, self.name, "explicit configured Mixxx OSC command sent", {"command": command, "sent_at": time.time()})
+        try:
+            self.send(command)
+            normalized = normalize_mixxx_command(command)
+        except (TypeError, ValueError) as exc:
+            return ControlResult(False, self.name, f"invalid explicit Mixxx OSC command: {exc}", {"action": decision.action.value})
+        except OSError as exc:
+            return ControlResult(False, self.name, f"Mixxx OSC command not sent: {exc}", {"action": decision.action.value})
+        return ControlResult(
+            True,
+            self.name,
+            "explicit configured Mixxx OSC command sent",
+            {"command": normalized.model_dump(mode="json", exclude_none=True), "sent_at": time.time()},
+        )

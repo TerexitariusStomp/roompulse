@@ -540,3 +540,35 @@ def test_mixxx_adapter_requires_explicit_mapping(monkeypatch):
     adapter = MixxxOSCAdapter()
     decision = PolicyDecision(action=PolicyAction.MAINTAIN, intensity_delta=0, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next", rationale="test", confidence=1)
     assert adapter.apply_intent(decision).applied is False
+
+
+def test_mixxx_osc_message_encoding_is_binary_osc():
+    from roompulse_core.mixxx_adapter import encode_osc_message
+
+    assert encode_osc_message("/[Channel1]/play") == (
+        b"/[Channel1]/play" + b"\0" * 4 + b",\0\0\0"
+    )
+    assert encode_osc_message("/[Channel1]/volume", [0.5]) == (
+        b"/[Channel1]/volume" + b"\0" * 2 + b",f\0\0" + b"\x3f\x00\x00\x00"
+    )
+
+
+def test_mixxx_adapter_maps_bounded_strong_intensity_deltas(monkeypatch):
+    from roompulse_core.mixxx_adapter import MixxxCommandMapping, MixxxOSCAdapter
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+
+    mapping = MixxxCommandMapping(
+        intensify_command="/[Channel1]/volume_up",
+        reduce_command="/[Channel1]/volume_down",
+        maintain_command="/[Channel1]/noop",
+    )
+    adapter = MixxxOSCAdapter(mapping=mapping)
+    sent = []
+    monkeypatch.setattr(adapter, "send", sent.append)
+
+    def decision(delta):
+        return PolicyDecision(action=PolicyAction.MAINTAIN, intensity_delta=delta, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next", rationale="test", confidence=1)
+
+    assert adapter.apply_intent(decision(2)).applied is True
+    assert adapter.apply_intent(decision(-2)).applied is True
+    assert sent == ["/[Channel1]/volume_up", "/[Channel1]/volume_down"]
