@@ -849,3 +849,52 @@ def test_semantic_virtualdj_mapping_validation_dry_run_and_execution(monkeypatch
     monkeypatch.setattr(live, "execute", lambda command: "ok")
     assert live.apply_intent(decision).applied is True
     assert live.capabilities.semantic_energy_control is True
+
+
+def test_artnet_packet_encoding_and_lighting_dry_run(monkeypatch):
+    from roompulse_core.lighting import (
+        ArtNetLightingAdapter,
+        LightingSceneMapping,
+        build_artnet_dmx_packet,
+    )
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+
+    packet = build_artnet_dmx_packet(0, {1: 255, 3: 128}, sequence=1)
+    assert packet.startswith(b"Art-Net\0\x00P\x00\x0e")
+    assert packet[12] == 1
+    assert packet[16:18] == b"\x00\x04"
+    assert packet[18:] == b"\xff\x00\x80\x00"
+    mapping = LightingSceneMapping(intensify_scene={1: 255}, dry_run=True)
+    adapter = ArtNetLightingAdapter(mapping=mapping)
+    decision = PolicyDecision(action=PolicyAction.INTENSIFY_AFTER_SECTION, intensity_delta=1, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next", rationale="test", confidence=1)
+    assert "dry_run" in adapter.apply_policy_decision(decision).detail
+    mapping = mapping.model_copy(update={"dry_run": False})
+    adapter = ArtNetLightingAdapter(mapping=mapping)
+    monkeypatch.setattr(adapter, "send_scene", lambda scene: b"packet")
+    assert adapter.apply_policy_decision(decision).applied is True
+
+
+def test_sound_environmental_and_pos_integrations_are_aggregate_only():
+    from roompulse_core.venue_integrations import (
+        build_environmental_context,
+        normalize_environmental_sensor,
+        normalize_pos_aggregate,
+        normalize_sound_level,
+    )
+
+    sound = normalize_sound_level({"spl_db": 85})
+    assert sound["loudness"] == pytest.approx((85 - 55) / 55)
+    env = normalize_environmental_sensor({"temperature_c": 24, "humidity_percent": 50, "co2_ppm": 900})
+    assert env["humidity_ratio"] == pytest.approx(0.5)
+    pos = normalize_pos_aggregate({"bucket":"2026-01-02T03", "orders_count":12, "bar_queue_length":4, "service_capacity":8})
+    assert 0 < pos["bar_pressure"] <= 1
+    context = build_environmental_context(sound={"spl_db":85}, environmental={"co2_ppm":900}, pos={"orders_count":4})
+    assert context.loudness > 0
+    assert context.co2_ppm == 900
+    assert context.pos_order_rate >= 0
+    with pytest.raises(ValueError):
+        normalize_sound_level({"raw_audio":"pcm"})
+    with pytest.raises(ValueError):
+        normalize_pos_aggregate({"transaction_id":"abc", "orders_count":1})
+    with pytest.raises(ValueError):
+        normalize_pos_aggregate({"bucket":"2026-01-02T03:04:05Z", "orders_count":1})

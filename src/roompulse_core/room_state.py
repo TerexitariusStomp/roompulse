@@ -48,6 +48,12 @@ class EnvironmentalContext(BaseModel):
     bpm: float | None = Field(default=None, gt=0)
     loudness: float | None = Field(default=None, ge=0, le=1)
     lighting_energy: float | None = Field(default=None, ge=0, le=1)
+    temperature_c: float | None = Field(default=None, ge=-20, le=60)
+    humidity_ratio: float | None = Field(default=None, ge=0, le=1)
+    co2_ppm: float | None = Field(default=None, ge=300, le=10000)
+    sound_pressure_db: float | None = Field(default=None, ge=0, le=140)
+    bar_pressure: float | None = Field(default=None, ge=0, le=1)
+    pos_order_rate: float | None = Field(default=None, ge=0)
     event_scene: str = "unknown"
 
 
