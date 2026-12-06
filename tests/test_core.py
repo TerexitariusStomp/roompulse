@@ -666,3 +666,68 @@ def test_secure_share_artifacts_reconstruct_model_parameters():
     result = combine_secure_model_share_artifacts(artifacts[:2])
     assert result["input_shares"] == 2
     assert result["parameters"]["w"] == pytest.approx([0.3, -0.2], abs=1e-6)
+
+
+def test_frigate_aggregator_counts_active_people_without_propagating_ids():
+    from roompulse_core.camera_adapters import FrigateEventAggregator
+
+    aggregator = FrigateEventAggregator(window_seconds=30)
+    aggregator.process_event({"type":"new", "after":{"id":"track-a", "label":"person", "current_zones":["floor"], "entered_zones":["floor"], "score":0.8}}, at=10)
+    aggregator.process_event({"type":"update", "after":{"id":"track-b", "label":"person", "current_zones":["floor"], "score":0.9}}, at=11)
+    metrics = aggregator.read_zone_metrics(at=12)
+    assert metrics[0].occupancy == 2
+    assert metrics[0].entries == 1
+    aggregator.process_event({"type":"end", "after":{"id":"track-a", "label":"person", "current_zones":["floor"], "score":0.8}}, at=13)
+    metrics = aggregator.read_zone_metrics(at=14)
+    assert metrics[0].occupancy == 1
+    assert metrics[0].exits == 1
+    assert "track-a" not in json.dumps([m.model_dump(mode="json") for m in metrics])
+
+
+def test_modelpipe_frame_normalizes_absolute_boxes_to_zones():
+    from roompulse_core.camera_adapters import normalize_modelpipe_frame
+    from roompulse_core.perception import RectZone
+
+    zones = [RectZone(zone_id="floor", x=0.0, y=0.0, width=0.5, height=1.0)]
+    frame = {
+        "width": 100, "height": 100, "motion_energy": 0.4,
+        "detections": [
+            {"label":"person", "confidence":0.9, "bbox":[10, 20, 20, 40], "track_id":"local"},
+            {"label":"person", "confidence":0.8, "bbox":[70, 20, 20, 40], "track_id":"other"},
+        ],
+    }
+    metrics = normalize_modelpipe_frame(frame, zones, max_occupancy_per_zone=10)
+    assert metrics[0].occupancy == 1
+    assert metrics[0].motion_energy == pytest.approx(0.4)
+    assert "track_id" not in json.dumps(metrics[0].model_dump(mode="json"))
+
+
+def test_onvif_event_xml_parses_people_count_and_motion():
+    from roompulse_core.camera_adapters import parse_onvif_event_xml
+
+    xml = '''<tev:PullMessagesResponse xmlns:tev="http://www.onvif.org/ver10/events/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema">
+      <tev:NotificationMessage><tt:Message>
+        <tt:Source><tt:SimpleItem Name="VideoSourceToken" Value="cam1"/></tt:Source>
+        <tt:Data>
+          <tt:SimpleItem Name="PeopleCount" Value="7"/>
+          <tt:SimpleItem Name="Motion" Value="true"/>
+        </tt:Data>
+      </tt:Message></tev:NotificationMessage>
+    </tev:PullMessagesResponse>'''
+    metrics = parse_onvif_event_xml(xml, {"cam1":"floor"})
+    assert metrics[0].zone_id == "floor"
+    assert metrics[0].occupancy == 7
+    assert metrics[0].motion_energy == 1
+
+
+def test_wifi_sensing_rejects_device_identifiers_and_normalizes_aggregate(tmp_path):
+    from roompulse_core.wifi_sensing import WiFiSensingJSONSource, normalize_wifi_sensing
+
+    with pytest.raises(ValueError):
+        normalize_wifi_sensing({"zone":"floor", "mac_address":"aa:bb"})
+    metric = normalize_wifi_sensing({"zone":"floor", "presence_count":4, "doppler_energy":0.5, "confidence":0.8})
+    assert metric.occupancy == 4
+    assert metric.camera_confidence <= 0.65
+    path = tmp_path / "wifi.jsonl"
+    path.write_text('{"zone":"floor","presence_count":3,"doppler_energy":0.4}\n')
+    assert WiFiSensingJSONSource(path).read_zone_metrics()[0].occupancy == 3
