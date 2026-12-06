@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from .io_utils import read_json_bounded
 from .playback import ControlResult, VirtualDJNetworkControlAdapter
 from .playback_semantics import (
     SemanticMappingSafety,
@@ -30,7 +30,7 @@ class VirtualDJMappingConfig(SemanticMappingSafety):
 
     @classmethod
     def load(cls, path: str | Path) -> VirtualDJMappingConfig:
-        return cls.model_validate(json.loads(Path(path).read_text()))
+        return cls.model_validate(read_json_bounded(path))
 
     def command_for(self, decision: PolicyDecision) -> str | None:
         return {

@@ -10,14 +10,22 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import secrets
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from .inputs import InputCapability, InputDescriptor, ZoneMetricsSource
+from .io_utils import read_text_bounded
+from .network_utils import (
+    read_network_response_bounded,
+    validate_http_endpoint,
+    validate_timeout,
+)
 from .perception import RectZone
 from .room_state import ZoneMetrics, ZoneRole
 
@@ -196,7 +204,7 @@ class ModelPipeJSONLSource(ZoneMetricsSource):
         )
 
     def read_zone_metrics(self) -> list[ZoneMetrics]:
-        lines = [line for line in self.path.read_text().splitlines() if line.strip()]
+        lines = [line for line in read_text_bounded(self.path).splitlines() if line.strip()]
         if not lines:
             return []
         frame = json.loads(lines[-1])
@@ -267,28 +275,30 @@ class ONVIFPullPointClient:
     """Minimal ONVIF PullPoint SOAP client for venue-local analytics events."""
 
     def __init__(self, endpoint: str, username: str | None = None, password: str | None = None, timeout: float = 3.0) -> None:
-        self.endpoint = endpoint
+        self.endpoint = validate_http_endpoint(endpoint)
         self.username = username
         self.password = password
-        self.timeout = timeout
+        self.timeout = validate_timeout(timeout, maximum=10.0)
 
     def _security_header(self) -> str:
         if self.username is None or self.password is None:
             return ""
-        nonce = base64.b64encode(hashlib.sha256(str(time.time_ns()).encode()).digest()[:16])
+        nonce = base64.b64encode(secrets.token_bytes(16))
         created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         digest = base64.b64encode(
             hashlib.sha1(base64.b64decode(nonce) + created.encode() + self.password.encode()).digest()
         ).decode()
         return (
             f'<wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">'
-            f'<wsse:UsernameToken><wsse:Username>{self.username}</wsse:Username>'
+            f'<wsse:UsernameToken><wsse:Username>{xml_escape(self.username)}</wsse:Username>'
             f'<wsse:Password Type="PasswordDigest">{digest}</wsse:Password>'
             f'<wsse:Nonce>{nonce.decode()}</wsse:Nonce><wsu:Created xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">{created}</wsu:Created>'
             f'</wsse:UsernameToken></wsse:Security>'
         )
 
     def pull_messages(self, timeout_seconds: int = 1, message_limit: int = 10) -> str:
+        if not 1 <= int(timeout_seconds) <= 30 or not 1 <= int(message_limit) <= 100:
+            raise ValueError("ONVIF pull timeout must be 1..30s and message limit 1..100")
         envelope = (
             '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
             'xmlns:tev="http://www.onvif.org/ver10/events/wsdl">'
@@ -304,4 +314,4 @@ class ONVIFPullPointClient:
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return response.read().decode("utf-8", errors="replace")
+            return read_network_response_bounded(response).decode("utf-8", errors="replace")

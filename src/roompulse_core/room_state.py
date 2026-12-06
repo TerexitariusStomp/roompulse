@@ -26,25 +26,25 @@ class ZoneRole(StrEnum):
 class ZoneMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    zone_id: str
+    zone_id: str = Field(min_length=1, max_length=120)
     role: ZoneRole = ZoneRole.OTHER
-    occupancy: int = Field(ge=0)
+    occupancy: int = Field(ge=0, le=1_000_000)
     active_ratio: float = Field(ge=0, le=1)
     motion_energy: float = Field(ge=0, le=1)
     beat_alignment: float = Field(ge=0, le=1)
     phase_coherence: float = Field(ge=0, le=1)
     density: float = Field(ge=0, le=1)
     turbulence: float = Field(ge=0, le=1)
-    entries: int = Field(default=0, ge=0)
-    exits: int = Field(default=0, ge=0)
-    mean_dwell_seconds: float = Field(default=0, ge=0)
+    entries: int = Field(default=0, ge=0, le=1_000_000)
+    exits: int = Field(default=0, ge=0, le=1_000_000)
+    mean_dwell_seconds: float = Field(default=0, ge=0, le=604800)
     camera_confidence: float = Field(default=1, ge=0, le=1)
 
 
 class EnvironmentalContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    track_section: str = "unknown"
+    track_section: str = Field(default="unknown", max_length=120)
     bpm: float | None = Field(default=None, gt=0)
     loudness: float | None = Field(default=None, ge=0, le=1)
     lighting_energy: float | None = Field(default=None, ge=0, le=1)
@@ -54,7 +54,7 @@ class EnvironmentalContext(BaseModel):
     sound_pressure_db: float | None = Field(default=None, ge=0, le=140)
     bar_pressure: float | None = Field(default=None, ge=0, le=1)
     pos_order_rate: float | None = Field(default=None, ge=0)
-    event_scene: str = "unknown"
+    event_scene: str = Field(default="unknown", max_length=120)
 
 
 class RoomClassification(StrEnum):

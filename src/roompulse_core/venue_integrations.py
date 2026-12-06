@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
 
+from .io_utils import read_json_bounded
 from .room_state import EnvironmentalContext
 
 COARSE_BUCKET_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2})?$")
@@ -137,4 +137,4 @@ class AggregateJSONIntegrationSource:
         self.normalizer = normalizer
 
     def read(self) -> dict[str, Any]:
-        return self.normalizer(json.loads(self.path.read_text()))
+        return self.normalizer(read_json_bounded(self.path))

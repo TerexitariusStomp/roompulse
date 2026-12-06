@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
-from .artifacts import SignedArtifact, b64_sha256_bytes, canonical_json
+from .artifacts import MAX_ARTIFACT_BYTES, SignedArtifact, b64_sha256_bytes, canonical_json
+from .io_utils import read_bytes_bounded, read_text_bounded
 
 BUNDLE_FORMAT = "roompulse.bundle.v1"
 
@@ -37,7 +39,9 @@ def write_bundle(artifact: SignedArtifact, bundle_dir: str | Path) -> Path:
     else:
         root.mkdir(parents=True)
     artifact_bytes = artifact.to_json_bytes()
-    (root / "artifact.json").write_bytes(artifact_bytes)
+    artifact_tmp = root / ".artifact.json.tmp"
+    artifact_tmp.write_bytes(artifact_bytes)
+    os.replace(artifact_tmp, root / "artifact.json")
     files = [
         {
             "path": "artifact.json",
@@ -51,21 +55,30 @@ def write_bundle(artifact: SignedArtifact, bundle_dir: str | Path) -> Path:
         "artifact_type": artifact.content.artifact_type,
         "files": files,
     }
-    (root / "manifest.json").write_bytes(canonical_json(manifest))
+    manifest_tmp = root / ".manifest.json.tmp"
+    manifest_tmp.write_bytes(canonical_json(manifest))
+    os.replace(manifest_tmp, root / "manifest.json")
     return root
 
 
 def read_bundle(bundle_dir: str | Path) -> SignedArtifact:
     root = Path(bundle_dir)
-    manifest = json.loads((root / "manifest.json").read_text())
-    if manifest.get("format") != BUNDLE_FORMAT:
+    manifest = json.loads(read_text_bounded(root / "manifest.json", 65536))
+    if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT:
         raise ValueError("unsupported bundle format")
-    artifact_bytes = (root / "artifact.json").read_bytes()
-    expected = next((f for f in manifest["files"] if f["path"] == "artifact.json"), None)
-    if expected is None or expected["sha256_b64"] != b64_sha256_bytes(artifact_bytes):
+    artifact_bytes = read_bytes_bounded(root / "artifact.json", MAX_ARTIFACT_BYTES)
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise TypeError("bundle manifest files must be a list")
+    expected = next((f for f in files if isinstance(f, dict) and f.get("path") == "artifact.json"), None)
+    if (
+        expected is None
+        or expected.get("sha256_b64") != b64_sha256_bytes(artifact_bytes)
+        or int(expected.get("size", -1)) != len(artifact_bytes)
+    ):
         raise ValueError("bundle artifact hash mismatch")
     artifact = SignedArtifact.from_json_bytes(artifact_bytes)
-    if artifact.artifact_id != manifest["artifact_id"]:
+    if artifact.artifact_id != manifest.get("artifact_id"):
         raise ValueError("bundle artifact id mismatch")
     return artifact
 
@@ -81,5 +94,7 @@ def copy_bundle(bundle_dir: str | Path, destination_parent: str | Path) -> Path:
         if same_artifact:
             return dest
         raise FileExistsError(f"refusing to overwrite existing bundle destination: {dest}")
-    shutil.copytree(src, dest)
+    dest.mkdir(parents=True)
+    for name in ("artifact.json", "manifest.json"):
+        shutil.copyfile(src / name, dest / name)
     return dest

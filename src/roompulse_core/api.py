@@ -13,6 +13,11 @@ from .rewards import control_event_payload
 from .room_state import EnvironmentalContext, ZoneMetrics
 from .store import NodeStore
 
+try:
+    from fastapi import Request as OperatorRequest
+except ImportError:  # pragma: no cover - create_app raises a clearer optional-extra error
+    OperatorRequest = Any
+
 MAX_CONTROL_ZONES = 64
 
 
@@ -20,7 +25,6 @@ def create_app(store: NodeStore, operator_token: str | None = None, max_body_byt
     try:
         from fastapi import Depends, FastAPI, HTTPException, Request
         from fastapi.responses import HTMLResponse, JSONResponse
-        from fastapi.security import HTTPBearer
     except ImportError as exc:
         raise RuntimeError("install roompulse-core[api] for the operator API") from exc
 
@@ -31,8 +35,6 @@ def create_app(store: NodeStore, operator_token: str | None = None, max_body_byt
         redoc_url=None,
         openapi_url=None,
     )
-    bearer = HTTPBearer(auto_error=False)
-
     @app.middleware("http")
     async def hardening_middleware(request: Request, call_next):
         content_length = request.headers.get("content-length")
@@ -59,10 +61,15 @@ def create_app(store: NodeStore, operator_token: str | None = None, max_body_byt
         _ = request, exc
         return JSONResponse({"detail": "internal operator API error"}, status_code=500)
 
-    def require_operator(credentials=Depends(bearer)) -> None:
+    def require_operator(request: OperatorRequest) -> None:
         if operator_token is None:
             return
-        if credentials is None or not secrets.compare_digest(credentials.credentials, operator_token):
+        scheme, separator, credential = request.headers.get("authorization", "").partition(" ")
+        if (
+            scheme.lower() != "bearer"
+            or not separator
+            or not secrets.compare_digest(credential, operator_token)
+        ):
             raise HTTPException(
                 status_code=401,
                 detail="operator bearer token required",

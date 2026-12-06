@@ -6,7 +6,6 @@ room-state/policy stack does not depend on any one camera ecosystem.
 
 from __future__ import annotations
 
-import json
 from abc import ABC, abstractmethod
 from enum import StrEnum
 from pathlib import Path
@@ -14,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from .io_utils import read_json_bounded
 from .room_state import ZoneMetrics, ZoneRole
 
 
@@ -56,7 +56,7 @@ class StaticJSONMetricsSource(ZoneMetricsSource):
         )
 
     def read_zone_metrics(self) -> list[ZoneMetrics]:
-        raw = json.loads(self.path.read_text())
+        raw = read_json_bounded(self.path)
         if isinstance(raw, dict):
             raw = raw.get("zones", [])
         if not isinstance(raw, list):

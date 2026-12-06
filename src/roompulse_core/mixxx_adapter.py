@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import socket
 import struct
@@ -11,6 +10,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from .io_utils import read_json_bounded
+from .network_utils import validate_host_port
 from .playback import ControlResult, PlaybackAdapter, PlaybackCapabilities
 from .playback_semantics import SemanticMappingSafety, semantic_slot, validate_semantic_decision
 from .policy import PolicyDecision
@@ -93,7 +94,7 @@ class MixxxCommandMapping(SemanticMappingSafety):
 
     @classmethod
     def load(cls, path: str | Path) -> MixxxCommandMapping:
-        return cls.model_validate(json.loads(Path(path).read_text()))
+        return cls.model_validate(read_json_bounded(path))
 
 
 def normalize_mixxx_command(command: str | MixxxOSCCommand) -> MixxxOSCCommand:
@@ -107,8 +108,7 @@ class MixxxOSCAdapter(PlaybackAdapter):
     capabilities = PlaybackCapabilities(query=False, execute=True, semantic_energy_control=False, library_control=False)
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8000, mapping: MixxxCommandMapping | None = None):
-        self.host = host
-        self.port = port
+        self.host, self.port = validate_host_port(host, port)
         self.mapping = mapping
         self.capabilities = PlaybackCapabilities(
             query=False,

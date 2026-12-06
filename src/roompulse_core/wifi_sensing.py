@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .inputs import InputCapability, InputDescriptor, ZoneMetricsSource, normalize_zone_metrics
+from .io_utils import read_text_bounded
 from .room_state import ZoneMetrics
 
 WIFI_FORBIDDEN_KEYS = {"mac", "mac_address", "device_id", "station_id", "client_id", "phone_id"}
@@ -55,7 +56,7 @@ class WiFiSensingJSONSource(ZoneMetricsSource):
         )
 
     def read_zone_metrics(self) -> list[ZoneMetrics]:
-        text = self.path.read_text()
+        text = read_text_bounded(self.path)
         try:
             raw = json.loads(text)
             rows = raw.get("zones", [raw]) if isinstance(raw, dict) else raw

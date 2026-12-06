@@ -62,7 +62,7 @@ MEDIA_EXTENSION_RE = re.compile(
     r"\.(mp4|mov|mkv|avi|webm|jpg|jpeg|png|gif|wav|mp3|flac|ogg|m4a|aac)(\?|#|$)",
     re.IGNORECASE,
 )
-EXACT_TIME_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+EXACT_TIME_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 MAC_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b")
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 EXECUTABLE_MIME_PARTS = ("application/x-executable", "application/x-dosexec", "application/x-sh")

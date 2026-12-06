@@ -36,7 +36,23 @@ def run_control_step(
 
     lighting_result = None
     if lighting_adapter is not None:
-        lighting_result = lighting_adapter.apply_policy_decision(decision)
+        if resource_decision and resource_decision.mode == ResourceMode.CRITICAL:
+            lighting_result = ControlResult(
+                applied=False,
+                adapter=getattr(lighting_adapter, "name", "lighting"),
+                detail="blocked because host resource mode is critical",
+                payload={"resource_mode": resource_decision.mode.value},
+            )
+        else:
+            try:
+                lighting_result = lighting_adapter.apply_policy_decision(decision)
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                lighting_result = ControlResult(
+                    applied=False,
+                    adapter=getattr(lighting_adapter, "name", "lighting"),
+                    detail=f"lighting adapter failed closed: {type(exc).__name__}",
+                    payload={"action": decision.action.value},
+                )
 
     return {
         "room_state": state.model_dump(mode="json"),

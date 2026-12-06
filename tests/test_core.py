@@ -6,7 +6,7 @@ import pytest
 
 from roompulse_core.agent import AgentPermissionError, RoomPulseAgentService
 from roompulse_core.artifacts import ArtifactContent, SignedArtifact
-from roompulse_core.bundles import read_bundle, write_bundle
+from roompulse_core.bundles import copy_bundle, read_bundle, write_bundle
 from roompulse_core.crypto import generate_keypair, public_key_from_secret, sign_content
 from roompulse_core.federation import ingest_artifact_bytes, publish_local_artifact
 from roompulse_core.privacy import PrivacyGateError, enforce_public_privacy
@@ -1175,3 +1175,97 @@ def test_publication_queue_exports_validated_artifacts_and_records_failures(tmp_
     failed = process_publication_queue(store, tmp_path / "bundles")
     assert any(row["status"] == "failed" for row in failed)
     store.close()
+
+
+def test_network_endpoint_command_and_adapter_validation():
+    from roompulse_core.network_utils import validate_http_endpoint, validate_network_command
+    from roompulse_core.playback import VirtualDJNetworkControlAdapter
+
+    assert validate_http_endpoint("http://127.0.0.1:8080/") == "http://127.0.0.1:8080"
+    with pytest.raises(ValueError):
+        validate_http_endpoint("ftp://example")
+    with pytest.raises(ValueError):
+        validate_http_endpoint("http://user:pass@example")
+    with pytest.raises(ValueError):
+        validate_network_command("bad\r\ncommand")
+    with pytest.raises(ValueError):
+        VirtualDJNetworkControlAdapter("not-a-url")
+    with pytest.raises(ValueError):
+        VirtualDJNetworkControlAdapter(timeout=99)
+
+
+def test_adapter_host_port_and_secret_file_permission_hardening(tmp_path):
+    from roompulse_core.cli import main
+    from roompulse_core.lighting import ArtNetLightingAdapter
+    from roompulse_core.mixxx_adapter import MixxxOSCAdapter
+
+    with pytest.raises(ValueError):
+        ArtNetLightingAdapter(port=70000)
+    with pytest.raises(ValueError):
+        MixxxOSCAdapter(host="bad host")
+    key_path = tmp_path / "secret"
+    secret, _public = generate_keypair()
+    key_path.write_text(secret)
+    key_path.chmod(0o644)
+    assert main(["--store", str(tmp_path / "db.sqlite3"), "publish-sample", "--secret-file", str(key_path)]) == 2
+
+
+def test_privacy_gate_blocks_minute_precision_iso_timestamp():
+    secret, _ = generate_keypair()
+    artifact = make_artifact(secret, {"note": "event at 2026-01-02T03:04"})
+    with pytest.raises(PrivacyGateError):
+        enforce_public_privacy(artifact.content)
+
+
+def test_artifact_json_size_limit_applies_before_parsing():
+    with pytest.raises(ValueError, match="1 MiB"):
+        SignedArtifact.from_json_bytes(b" " * 1_048_577)
+
+
+def test_bundle_copy_omits_unmanifested_extra_files_and_bounds_reads(tmp_path):
+    secret, _public = generate_keypair()
+    artifact = make_artifact(secret)
+    source = write_bundle(artifact, tmp_path / "source")
+    (source / "extra.raw").write_bytes(b"x" * 10)
+    copied = copy_bundle(source, tmp_path / "copies")
+    assert (copied / "artifact.json").exists()
+    assert not (copied / "extra.raw").exists()
+    (copied / "artifact.json").write_bytes(b" " * 1_048_577)
+    with pytest.raises(ValueError, match="input file exceeds"):
+        read_bundle(copied)
+
+
+def test_store_database_is_private_to_owner(tmp_path):
+    store_path = tmp_path / "private" / "catalog.sqlite3"
+    store = NodeStore(store_path)
+    assert store_path.stat().st_mode & 0o777 == 0o600
+    assert store_path.parent.stat().st_mode & 0o777 == 0o700
+    store.close()
+
+
+def test_control_loop_fails_closed_for_resource_critical_lighting_and_adapter_errors(monkeypatch):
+    from roompulse_core.control_loop import run_control_step
+    from roompulse_core.playback import GuardedPlaybackOrchestrator, SimulatedPlaybackAdapter
+    from roompulse_core.resource import ResourceMode, ResourceSnapshot
+    from roompulse_core.room_state import EnvironmentalContext, ZoneMetrics, ZoneRole
+
+    class BrokenLighting:
+        name = "broken-lighting"
+        def apply_policy_decision(self, decision):
+            raise OSError("network down")
+
+    class BrokenPlayback(SimulatedPlaybackAdapter):
+        def apply_intent(self, decision):
+            raise OSError("playback offline")
+
+    zone = ZoneMetrics(zone_id="floor", role=ZoneRole.DANCEFLOOR, occupancy=20, active_ratio=.5, motion_energy=.5, beat_alignment=.5, phase_coherence=.5, density=.2, turbulence=.1, camera_confidence=.9)
+    result = run_control_step([zone], EnvironmentalContext(), GuardedPlaybackOrchestrator(BrokenPlayback()), lighting_adapter=BrokenLighting(), check_resources=False)
+    assert result["playback_result"]["applied"] is False
+    assert "failed closed" in result["playback_result"]["detail"]
+    assert result["lighting_result"]["applied"] is False
+    assert "failed closed" in result["lighting_result"]["detail"]
+
+    monkeypatch.setattr("roompulse_core.control_loop.snapshot_resources", lambda: ResourceSnapshot(load_per_cpu=2, memory_used_ratio=.5, cpu_count=4))
+    critical = run_control_step([zone], EnvironmentalContext(), GuardedPlaybackOrchestrator(SimulatedPlaybackAdapter()), lighting_adapter=BrokenLighting(), check_resources=True)
+    assert critical["resource"]["mode"] == ResourceMode.CRITICAL
+    assert "resource mode is critical" in critical["lighting_result"]["detail"]

@@ -9,6 +9,12 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from .network_utils import (
+    read_network_response_bounded,
+    validate_http_endpoint,
+    validate_network_command,
+    validate_timeout,
+)
 from .policy import PolicyDecision
 
 
@@ -72,20 +78,20 @@ class VirtualDJNetworkControlAdapter(PlaybackAdapter):
     )
 
     def __init__(self, base_url: str = "http://127.0.0.1:8080", timeout: float = 1.5) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
+        self.base_url = validate_http_endpoint(base_url)
+        self.timeout = validate_timeout(timeout, maximum=10.0)
 
     def _get(self, endpoint: str, command: str) -> str:
         encoded = urllib.parse.urlencode({"command": command})
         url = f"{self.base_url}/{endpoint}?{encoded}"
         with urllib.request.urlopen(url, timeout=self.timeout) as response:
-            return response.read().decode("utf-8", errors="replace")
+            return read_network_response_bounded(response, 65536).decode("utf-8", errors="replace")
 
     def query(self, command: str) -> str:
-        return self._get("query", command)
+        return self._get("query", validate_network_command(command))
 
     def execute(self, command: str) -> str:
-        return self._get("execute", command)
+        return self._get("execute", validate_network_command(command))
 
     def apply_intent(self, decision: PolicyDecision) -> ControlResult:
         return ControlResult(
@@ -115,7 +121,15 @@ class GuardedPlaybackOrchestrator:
                 detail="blocked by safety/human-confirmation gate",
                 payload={"action": decision.action.value},
             )
-        return self.adapter.apply_intent(decision)
+        try:
+            return self.adapter.apply_intent(decision)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            return ControlResult(
+                applied=False,
+                adapter=self.adapter.name,
+                detail=f"adapter failed closed without applying control: {type(exc).__name__}",
+                payload={"action": decision.action.value},
+            )
 
 
 def control_result_json(result: ControlResult) -> str:

@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .artifacts import SignedArtifact
+from .artifacts import MAX_ARTIFACT_BYTES, SignedArtifact
 from .crypto import verify_content_signature
 from .privacy import enforce_public_privacy
 from .rollback import apply_revocation, revoked_target_id
 from .store import NodeStore
-
-MAX_ARTIFACT_BYTES = 1_048_576
 
 
 @dataclass(frozen=True)

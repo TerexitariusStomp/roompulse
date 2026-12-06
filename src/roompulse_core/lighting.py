@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .network_utils import validate_host_port
 from .playback import ControlResult
 from .policy import PolicyDecision
 
@@ -81,8 +82,7 @@ class ArtNetLightingAdapter:
     name = "artnet-lighting"
 
     def __init__(self, host: str = "127.0.0.1", port: int = 6454, mapping: LightingSceneMapping | None = None) -> None:
-        self.host = host
-        self.port = port
+        self.host, self.port = validate_host_port(host, port)
         self.mapping = mapping or LightingSceneMapping()
         self.sequence = 0
 

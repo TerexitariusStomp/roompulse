@@ -48,7 +48,13 @@ def _write_secret_key(path: str, secret: str) -> None:
 def _read_secret(secret: str | None, secret_file: str | None) -> str:
     if secret and secret_file:
         raise ValueError("use either --secret or --secret-file, not both")
-    value = Path(secret_file).read_text().strip() if secret_file else (secret or "")
+    if secret_file:
+        secret_path = Path(secret_file)
+        if secret_path.stat().st_mode & 0o077:
+            raise ValueError("secret key file must not be readable by group/others")
+        value = secret_path.read_text().strip()
+    else:
+        value = secret or ""
     if not value:
         raise ValueError("a signing secret is required; prefer --secret-file")
     raw = base64.b64decode(value, validate=True)

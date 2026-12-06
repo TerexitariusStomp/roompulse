@@ -11,6 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 SCHEMA_VERSION = "roompulse.artifact.v1"
+MAX_ARTIFACT_BYTES = 1_048_576
 ARTIFACT_TYPES = Literal[
     "evidence_bundle",
     "model_update",
@@ -134,4 +135,6 @@ class SignedArtifact(BaseModel):
 
     @classmethod
     def from_json_bytes(cls, data: bytes) -> SignedArtifact:
+        if len(data) > MAX_ARTIFACT_BYTES:
+            raise ValueError("artifact exceeds 1 MiB transport limit")
         return cls.model_validate(json.loads(data.decode("utf-8")))
