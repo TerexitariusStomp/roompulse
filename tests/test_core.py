@@ -898,3 +898,55 @@ def test_sound_environmental_and_pos_integrations_are_aggregate_only():
         normalize_pos_aggregate({"transaction_id":"abc", "orders_count":1})
     with pytest.raises(ValueError):
         normalize_pos_aggregate({"bucket":"2026-01-02T03:04:05Z", "orders_count":1})
+
+
+def test_experiment_assignment_and_difference_in_differences_validation():
+    from roompulse_core.experimentation import (
+        ExperimentObservation,
+        assign_experiment_arm,
+        create_experiment_validation_attestation,
+        evaluate_experiment,
+    )
+
+    assert assign_experiment_arm("unit-a", "exp") == assign_experiment_arm("unit-a", "exp")
+    observations = []
+    for index in range(4):
+        treatment_key = f"treatment-{index}"
+        control_key = f"control-{index}"
+        for unit, arm, lift in [(treatment_key,"treatment",0.2),(control_key,"control",0.0)]:
+            observations.extend([
+                ExperimentObservation(unit_key=unit, arm=arm, period="baseline", track_section="buildup", engagement_score=0.5),
+                ExperimentObservation(unit_key=unit, arm=arm, period="followup", track_section="buildup", engagement_score=0.5+lift),
+            ])
+    metrics = evaluate_experiment(observations, min_units_per_arm=2)
+    assert metrics["effect"] == pytest.approx(0.2)
+    assert metrics["result"] == "pass"
+    secret, _ = generate_keypair()
+    att = create_experiment_validation_attestation(secret, "target", observations)
+    assert att.content.payload["result"] == "pass"
+    assert "unit-a" not in json.dumps(att.content.payload)
+    sparse = evaluate_experiment(observations[:4], min_units_per_arm=2)
+    assert sparse["result"] == "inconclusive"
+
+
+def test_venue_calibration_fit_and_apply():
+    from roompulse_core.calibration import (
+        CalibrationObservation,
+        apply_venue_calibration,
+        calibration_summary,
+        fit_venue_calibration,
+    )
+    from roompulse_core.room_state import ZoneMetrics, ZoneRole
+
+    observations = [
+        CalibrationObservation(zone_id="floor", sensor_occupancy=8, manual_occupancy=10, observed_capacity=40),
+        CalibrationObservation(zone_id="floor", sensor_occupancy=10, manual_occupancy=12, observed_capacity=40),
+        CalibrationObservation(zone_id="floor", sensor_occupancy=12, manual_occupancy=15, observed_capacity=40),
+    ]
+    profile = fit_venue_calibration(observations)
+    assert profile.zones["floor"].capacity == 40
+    zone = ZoneMetrics(zone_id="floor", role=ZoneRole.DANCEFLOOR, occupancy=10, active_ratio=0.5, motion_energy=0.5, beat_alignment=0.5, phase_coherence=0.5, density=0.1, turbulence=0.1)
+    calibrated = apply_venue_calibration([zone], profile)[0]
+    assert calibrated.occupancy > zone.occupancy
+    assert calibrated.density >= zone.density
+    assert calibration_summary(profile)["zones"]["floor"]["sample_count"] == 3
