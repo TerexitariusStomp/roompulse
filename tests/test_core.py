@@ -1747,3 +1747,18 @@ def test_dashboard_contains_authenticated_emergency_stop_controls():
     assert "/emergency-stop/engage" in js
     assert "/emergency-stop/release" in js
     assert "confirm(" in js
+
+
+def test_metrics_exports_emergency_stop_state(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    store = NodeStore(tmp_path / "metrics-emergency.sqlite3")
+    store.set_node_state("emergency_stop", "engaged")
+    client = TestClient(create_app(store))
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "roompulse_emergency_stop_engaged 1" in response.text
+    store.close()

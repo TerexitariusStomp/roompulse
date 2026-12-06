@@ -4,7 +4,7 @@ RoomPulse can be hardened for careful venue pilots, but production use remains o
 
 ## Build and supply chain
 
-- [ ] Run `uv pip install --python .venv/bin/python -e '.[dev,mcp,perception,mqtt,api,torrent]'` in a controlled environment.
+- [ ] Create the deployment environment with locked dependencies, for example `uv sync --locked --extra mcp --extra perception --extra mqtt --extra api --extra torrent`, or an equivalent controlled artifact-installation process.
 - [ ] Run `scripts/release_check.py`; all tests, lint, license gates, offline demos, SBOM generation, and wheel asset verification must pass.
 - [ ] Review `dist/roompulse-sbom.json` and dependency versions against the venue's vulnerability-management process.
 - [ ] Pin deployment artifacts and keep installation media/read-only code separate from writable node state.

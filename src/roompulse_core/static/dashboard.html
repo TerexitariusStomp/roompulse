@@ -62,12 +62,12 @@
             <span class="count">simulation only</span>
           </div>
           <div class="panel-body">
-            <div class="emergency-control" id="emergency-control">
+            <div class="emergency-control" id="emergency-control" role="status" aria-live="polite">
               <div>
                 <strong id="emergency-label">Emergency stop unknown</strong>
                 <p class="secondary-note" id="emergency-note">Checking the persistent local interlock.</p>
               </div>
-              <button class="emergency-button" id="emergency-toggle">Engage emergency stop</button>
+              <button class="emergency-button" id="emergency-toggle" disabled>Engage emergency stop</button>
             </div>
             <button class="control-button" id="run-step">Run simulated control step</button>
             <p class="secondary-note">Uses the simulated playback adapter. Real playback and lighting remain dry-run unless an operator explicitly enables validated mappings.</p>

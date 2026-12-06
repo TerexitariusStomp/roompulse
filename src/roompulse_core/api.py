@@ -204,6 +204,9 @@ def create_app(
             "# HELP roompulse_audit_valid Audit chain validity as 1 or 0.",
             "# TYPE roompulse_audit_valid gauge",
             f"roompulse_audit_valid {1 if audit['valid'] else 0}",
+            "# HELP roompulse_emergency_stop_engaged Emergency-stop interlock state as 1 or 0.",
+            "# TYPE roompulse_emergency_stop_engaged gauge",
+            f"roompulse_emergency_stop_engaged {1 if store.get_node_state(EMERGENCY_STOP_KEY) == 'engaged' else 0}",
         ])
         return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain")
 

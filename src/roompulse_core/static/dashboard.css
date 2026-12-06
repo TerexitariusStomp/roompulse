@@ -360,6 +360,8 @@
       .control-column { display: block; }
       .control-column .panel + .panel { margin-top: 18px; }
       .state-classification { grid-template-columns: 1fr; }
+      .emergency-control { grid-template-columns: 1fr; }
+      .emergency-button { width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition: none !important; animation: none !important; }

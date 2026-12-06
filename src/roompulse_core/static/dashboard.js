@@ -67,6 +67,7 @@
         : "Engage immediately to block guarded playback and lighting execution on this node.";
       button.textContent = engaged ? "Release emergency stop" : "Engage emergency stop";
       button.classList.toggle("release", engaged);
+      button.disabled = state.emergency == null;
     }
 
     function renderRoom() {

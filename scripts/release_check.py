@@ -44,6 +44,10 @@ def main() -> int:
     parser.add_argument("--skip-wheel", action="store_true")
     args = parser.parse_args()
     python = sys.executable
+    uv = shutil.which("uv")
+    if uv is None:
+        raise SystemExit("uv is required for lockfile verification and isolated release wheel builds")
+    run([uv, "lock", "--check"])
     run([python, "-m", "pytest", "-q"])
     run([python, "-m", "ruff", "check", "src", "tests", "scripts"])
     run([python, "scripts/license_audit.py"])
@@ -52,9 +56,6 @@ def main() -> int:
     run([python, "scripts/control_demo.py"])
     run([python, "scripts/sbom.py", "dist/roompulse-sbom.json"])
     if not args.skip_wheel:
-        uv = shutil.which("uv")
-        if uv is None:
-            raise SystemExit("uv is required for isolated release wheel builds")
         with tempfile.TemporaryDirectory(prefix="roompulse-release-") as temp:
             run([uv, "build", "--wheel", "--out-dir", temp])
             wheels = sorted(Path(temp).glob("*.whl"))
