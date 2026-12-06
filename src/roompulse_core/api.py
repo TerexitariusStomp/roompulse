@@ -1,7 +1,8 @@
-"""Minimal operator/API surface over local RoomPulse state."""
+"""Hardened local operator/API surface over RoomPulse state."""
 
 from __future__ import annotations
 
+import secrets
 from importlib import resources
 from typing import Any
 
@@ -12,43 +13,98 @@ from .rewards import control_event_payload
 from .room_state import EnvironmentalContext, ZoneMetrics
 from .store import NodeStore
 
+MAX_CONTROL_ZONES = 64
 
-def create_app(store: NodeStore):
+
+def create_app(store: NodeStore, operator_token: str | None = None, max_body_bytes: int = 65536):
     try:
-        from fastapi import FastAPI
+        from fastapi import Depends, FastAPI, HTTPException, Request
+        from fastapi.responses import HTMLResponse, JSONResponse
+        from fastapi.security import HTTPBearer
     except ImportError as exc:
         raise RuntimeError("install roompulse-core[api] for the operator API") from exc
 
-    app = FastAPI(title="RoomPulse local operator API", version="0.1.0")
+    app = FastAPI(
+        title="RoomPulse local operator API",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    bearer = HTTPBearer(auto_error=False)
+
+    @app.middleware("http")
+    async def hardening_middleware(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > max_body_bytes:
+                    return JSONResponse({"detail": "request body too large"}, status_code=413)
+            except ValueError:
+                return JSONResponse({"detail": "invalid content length"}, status_code=400)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        )
+        return response
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception):
+        _ = request, exc
+        return JSONResponse({"detail": "internal operator API error"}, status_code=500)
+
+    def require_operator(credentials=Depends(bearer)) -> None:
+        if operator_token is None:
+            return
+        if credentials is None or not secrets.compare_digest(credentials.credentials, operator_token):
+            raise HTTPException(
+                status_code=401,
+                detail="operator bearer token required",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
 
     @app.get("/", include_in_schema=False)
     def dashboard():
-        from fastapi.responses import HTMLResponse
-
         html = resources.files("roompulse_core.static").joinpath("dashboard.html").read_text()
         return HTMLResponse(html)
+
     service = RoomPulseAgentService(store)
 
     @app.get("/health")
     def health() -> dict[str, Any]:
-        return {"status": "ok", "strict_serverless": True}
+        return {
+            "status": "ok",
+            "strict_serverless": True,
+            "operator_authentication": operator_token is not None,
+            "schema_version": store.schema_version(),
+        }
 
-    @app.get("/catalog")
+    @app.get("/catalog", dependencies=[Depends(require_operator)])
     def catalog(q: str = "", limit: int = 20) -> dict[str, Any]:
         return {"results": store.search(q, limit)}
 
-    @app.get("/catalog/{artifact_id}")
+    @app.get("/catalog/{artifact_id}", dependencies=[Depends(require_operator)])
     def artifact(artifact_id: str) -> dict[str, Any]:
-        return service.get_public_artifact(artifact_id, agent_id="operator-api")
+        try:
+            return service.get_public_artifact(artifact_id, agent_id="operator-api")
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="unknown artifact") from exc
 
-    @app.get("/queue")
+    @app.get("/queue", dependencies=[Depends(require_operator)])
     def queue() -> dict[str, Any]:
         return {"results": store.queue_entries()}
 
-
-    @app.post("/control-step")
+    @app.post("/control-step", dependencies=[Depends(require_operator)])
     def control_step(zones: list[ZoneMetrics], context: EnvironmentalContext | None = None) -> dict:
         """Run one guarded simulated control step; real playback adapters are not implicit."""
+        if len(zones) > MAX_CONTROL_ZONES:
+            raise HTTPException(status_code=422, detail="too many zones in one control step")
         result = run_control_step(
             zones,
             context or EnvironmentalContext(),
@@ -63,15 +119,15 @@ def create_app(store: NodeStore):
         )
         return result
 
-    @app.get("/control-events")
+    @app.get("/control-events", dependencies=[Depends(require_operator)])
     def control_events(limit: int = 50) -> dict[str, Any]:
         return {"results": store.control_events(limit)}
 
-    @app.get("/audit")
+    @app.get("/audit", dependencies=[Depends(require_operator)])
     def audit(limit: int = 50) -> dict[str, Any]:
         return {"results": store.audit_entries(limit)}
 
-    @app.get("/audit/verify")
+    @app.get("/audit/verify", dependencies=[Depends(require_operator)])
     def audit_verify() -> dict[str, Any]:
         return store.verify_audit_chain()
 

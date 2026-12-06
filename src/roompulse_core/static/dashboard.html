@@ -440,8 +440,20 @@
       banner.classList.remove("visible");
     }
 
-    async function fetchJSON(url, options) {
-      const response = await fetch(url, options);
+    let operatorToken = window.localStorage.getItem("roompulse.operatorToken") || "";
+
+    async function fetchJSON(url, options = {}, retry = true) {
+      const headers = {...(options.headers || {})};
+      if (operatorToken) headers.Authorization = `Bearer ${operatorToken}`;
+      const response = await fetch(url, {...options, headers});
+      if (response.status === 401 && retry) {
+        operatorToken = window.prompt("Operator token required for this RoomPulse node") || "";
+        if (operatorToken) {
+          window.localStorage.setItem("roompulse.operatorToken", operatorToken);
+          return fetchJSON(url, options, false);
+        }
+      }
+      if (response.status === 401) throw new Error("operator authentication required");
       if (!response.ok) throw new Error(`${url} returned ${response.status}`);
       return response.json();
     }

@@ -26,6 +26,8 @@ class NodeStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA busy_timeout=5000")
+        self.db.execute("PRAGMA foreign_keys=ON")
         self._init_schema()
 
     def close(self) -> None:
@@ -76,7 +78,15 @@ class NodeStore:
             self.fts_enabled = True
         except sqlite3.DatabaseError:
             self.fts_enabled = False
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            self.db.execute("PRAGMA user_version=1")
+        elif version != 1:
+            raise RuntimeError(f"unsupported RoomPulse store schema version: {version}")
         self.db.commit()
+
+    def schema_version(self) -> int:
+        return int(self.db.execute("PRAGMA user_version").fetchone()[0])
 
     def upsert_artifact(self, artifact: SignedArtifact, status: str) -> None:
         artifact_json = artifact.to_json_bytes().decode("utf-8")

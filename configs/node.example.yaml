@@ -9,6 +9,15 @@ resource_budgets:
 trust:
   require_signatures: true
   accepted_signers: []
+  trusted_revokers: []
 agent_plugin:
   default_scope: public-read
   allow_venue_local_state: false
+api:
+  host: 127.0.0.1
+  port: 8787
+  # Store a long random token in a root/user-only file when exposing beyond loopback.
+  # operator_token_file: ./operator-token
+  max_body_bytes: 65536
+network:
+  dht_nodes: []

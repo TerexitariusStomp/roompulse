@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from roompulse_core.artifacts import ArtifactContent, SignedArtifact
-from roompulse_core.bundles import write_bundle
+from roompulse_core.bundles import artifact_storage_token, write_bundle
 from roompulse_core.crypto import generate_keypair, sign_content
 from roompulse_core.federation import ingest_artifact_bytes, publish_local_artifact
 from roompulse_core.store import NodeStore
@@ -35,7 +35,7 @@ def main() -> int:
         node_a = NodeStore(work / "node-a.sqlite3")
         node_b = NodeStore(work / "node-b.sqlite3")
         publish_local_artifact(artifact, node_a)
-        bundle = write_bundle(artifact, work / "bundle" / artifact.artifact_id[:12])
+        bundle = write_bundle(artifact, work / "bundle" / artifact_storage_token(artifact.artifact_id)[:12])
         replicated = ManualSyncBackend().export_bundle(bundle, work / "node-b-inbox")
         result = ingest_artifact_bytes(
             (replicated / "artifact.json").read_bytes(), node_b, {public}

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import ipaddress
 import json
+import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -12,6 +15,7 @@ from pathlib import Path
 from .agent import RoomPulseAgentService
 from .artifacts import ArtifactContent, SignedArtifact
 from .bundles import read_bundle, write_bundle
+from .config import load_node_config, read_operator_token
 from .crypto import generate_keypair, sign_content
 from .federation import ingest_artifact_bytes, publish_local_artifact
 from .store import NodeStore
@@ -35,13 +39,42 @@ def make_signed_artifact(secret: str, artifact_type: str, payload: dict, license
     return SignedArtifact.from_content(content, [sign_content(content, secret)])
 
 
+def _write_secret_key(path: str, secret: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(secret + "\n")
+
+
+def _read_secret(secret: str | None, secret_file: str | None) -> str:
+    if secret and secret_file:
+        raise ValueError("use either --secret or --secret-file, not both")
+    value = Path(secret_file).read_text().strip() if secret_file else (secret or "")
+    if not value:
+        raise ValueError("a signing secret is required; prefer --secret-file")
+    raw = base64.b64decode(value, validate=True)
+    if len(raw) != 32:
+        raise ValueError("secret key must be a base64-encoded 32-byte Ed25519 seed")
+    return value
+
+
+def _loopback_host(host: str) -> bool:
+    if host in {"localhost", "localhost.localdomain"}:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="roompulse")
-    parser.add_argument("--store", default="var/roompulse/catalog.sqlite3")
-    parser.add_argument("--agent-scope", default="public-read")
+    parser.add_argument("--config", help="strict YAML node configuration")
+    parser.add_argument("--store")
+    parser.add_argument("--agent-scope")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("keygen")
+    keygen = sub.add_parser("keygen")
+    keygen.add_argument("--secret-out", help="write secret key to a new 0600 file instead of printing it")
 
     fuse = sub.add_parser("fuse-metrics")
     fuse.add_argument("metrics_json")
@@ -60,16 +93,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     seed = sub.add_parser("seed-daemon")
     seed.add_argument("--bundle-dir")
-    seed.add_argument("--torrent", default="var/roompulse/seeds/seed.torrent")
-    seed.add_argument("--state-dir", default="var/roompulse/seeds")
-    seed.add_argument("--peer-cache", default="var/roompulse/seeds/peers.json")
+    seed.add_argument("--torrent")
+    seed.add_argument("--state-dir")
+    seed.add_argument("--peer-cache")
     seed.add_argument("--dht-node", action="append", default=[], help="host:port")
-    seed.add_argument("--upload-rate-limit", type=int, default=256000)
-    seed.add_argument("--download-rate-limit", type=int, default=512000)
+    seed.add_argument("--upload-rate-limit", type=int)
+    seed.add_argument("--download-rate-limit", type=int)
     seed.add_argument("--run-seconds", type=float, default=0, help="0 means print startup status and stop")
 
     publish = sub.add_parser("publish-sample")
-    publish.add_argument("--secret", required=True)
+    publish.add_argument("--secret")
+    publish.add_argument("--secret-file", help="0600 file containing the base64 secret key")
     publish.add_argument("--type", default="evidence_bundle")
     publish.add_argument("--license", default="AGPL-3.0-or-later")
     publish.add_argument("--message", default="offline demo aggregate evidence")
@@ -101,11 +135,17 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--limit", type=int, default=20)
 
     sub.add_parser("queue")
+    process_queue = sub.add_parser("process-queue")
+    process_queue.add_argument("bundle_parent")
+    process_queue.add_argument("--torrents", action="store_true")
+    process_queue.add_argument("--torrent-parent")
+    process_queue.add_argument("--include-failed", action="store_true")
     sub.add_parser("audit")
     sub.add_parser("serve-mcp")
     api = sub.add_parser("serve-api")
-    api.add_argument("--host", default="127.0.0.1")
-    api.add_argument("--port", type=int, default=8787)
+    api.add_argument("--host")
+    api.add_argument("--port", type=int)
+    api.add_argument("--operator-token-file")
     video = sub.add_parser("analyze-video")
     video.add_argument("url")
     video.add_argument("zones_json")
@@ -115,9 +155,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        config = load_node_config(args.config)
+    except Exception as exc:  # noqa: BLE001 - CLI converts config failures into exit status
+        print(f"error: invalid node config: {exc}", file=sys.stderr)
+        return 2
     if args.command == "keygen":
         secret, public = generate_keypair()
-        print(json.dumps({"secret_key_b64": secret, "public_key_b64": public}, indent=2))
+        if args.secret_out:
+            try:
+                _write_secret_key(args.secret_out, secret)
+            except FileExistsError:
+                print(f"error: secret key file already exists: {args.secret_out}", file=sys.stderr)
+                return 2
+            print(json.dumps({"secret_key_file": args.secret_out, "public_key_b64": public}, indent=2))
+        else:
+            print(json.dumps({"secret_key_b64": secret, "public_key_b64": public}, indent=2))
         return 0
 
     if args.command == "fuse-metrics":
@@ -160,21 +213,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "seed-daemon":
         from .torrenting import LibtorrentSeedDaemon
 
+        configured_nodes = args.dht_node or config.network.dht_nodes
         nodes = []
-        for item in args.dht_node:
+        for item in configured_nodes:
             host, port = item.rsplit(":", 1)
             nodes.append((host, int(port)))
+        state_dir = Path(args.state_dir) if args.state_dir else config.data_dir / "seeds"
+        torrent_path = args.torrent or str(state_dir / "seed.torrent")
+        peer_cache = args.peer_cache or str(state_dir / "peers.json")
+        upload_limit = args.upload_rate_limit or config.resource_budgets.max_seed_kibps * 1024
+        download_limit = args.download_rate_limit or upload_limit * 2
         daemon = LibtorrentSeedDaemon(
             dht_nodes=nodes,
-            upload_rate_limit=args.upload_rate_limit,
-            download_rate_limit=args.download_rate_limit,
-            peer_cache_path=args.peer_cache,
-            state_dir=args.state_dir,
+            upload_rate_limit=upload_limit,
+            download_rate_limit=download_limit,
+            peer_cache_path=peer_cache,
+            state_dir=state_dir,
         )
         try:
             restored = daemon.restore_persistent_seeds()
             if args.bundle_dir:
-                daemon.seed_bundle(args.bundle_dir, args.torrent)
+                daemon.seed_bundle(args.bundle_dir, torrent_path)
             if args.run_seconds > 0:
                 deadline = time.time() + args.run_seconds
                 while time.time() < deadline:
@@ -185,11 +244,12 @@ def main(argv: list[str] | None = None) -> int:
             daemon.stop()
         return 0
 
-    store = NodeStore(args.store)
+    store_path = Path(args.store) if args.store else config.data_dir / "catalog.sqlite3"
+    store = NodeStore(store_path)
     try:
         if args.command == "publish-sample":
             artifact = make_signed_artifact(
-                args.secret,
+                _read_secret(args.secret, args.secret_file),
                 args.type,
                 {
                     "summary": args.message,
@@ -202,18 +262,20 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "ingest":
             data = Path(args.artifact_file).read_bytes()
-            result = ingest_artifact_bytes(data, store, set(args.trusted_key), trusted_revokers=set(args.trusted_revoker))
+            result = ingest_artifact_bytes(data, store, set(args.trusted_key or config.trust.accepted_signers), trusted_revokers=set(args.trusted_revoker or config.trust.trusted_revokers))
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "export":
             artifact = store.get_artifact(args.artifact_id)
             if artifact is None:
                 raise KeyError("unknown artifact")
-            out = write_bundle(artifact, Path(args.bundle_parent) / artifact.artifact_id[:16])
+            from .bundles import artifact_storage_token
+
+            out = write_bundle(artifact, Path(args.bundle_parent) / artifact_storage_token(artifact.artifact_id))
             print(str(out))
         elif args.command == "import-bundle":
             artifact = read_bundle(args.bundle_dir)
             result = ingest_artifact_bytes(
-                artifact.to_json_bytes(), store, set(args.trusted_key), trusted_revokers=set(args.trusted_revoker)
+                artifact.to_json_bytes(), store, set(args.trusted_key or config.trust.accepted_signers), trusted_revokers=set(args.trusted_revoker or config.trust.trusted_revokers)
             )
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "manual-export":
@@ -225,18 +287,38 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(store.search(args.query, args.limit), indent=2))
         elif args.command == "queue":
             print(json.dumps(store.queue_entries(), indent=2))
+        elif args.command == "process-queue":
+            from .publication import process_publication_queue
+
+            print(json.dumps(process_publication_queue(
+                store,
+                args.bundle_parent,
+                make_torrents=args.torrents,
+                torrent_parent=args.torrent_parent,
+                include_failed=args.include_failed,
+            ), indent=2))
         elif args.command == "audit":
             print(json.dumps(store.audit_entries(), indent=2))
         elif args.command == "serve-mcp":
             from .mcp_server import serve_stdio
 
-            serve_stdio(RoomPulseAgentService(store, default_scope=args.agent_scope))
+            serve_stdio(RoomPulseAgentService(store, default_scope=args.agent_scope or config.agent_plugin.default_scope))
         elif args.command == "serve-api":
             import uvicorn
 
             from .api import create_app
 
-            uvicorn.run(create_app(store), host=args.host, port=args.port, log_level="warning")
+            host = args.host or config.api.host
+            port = args.port or config.api.port
+            token = read_operator_token(args.operator_token_file or config.api.operator_token_file)
+            if not _loopback_host(host) and token is None:
+                raise ValueError("non-loopback API binding requires an operator token file or ROOMPULSE_OPERATOR_TOKEN")
+            uvicorn.run(
+                create_app(store, operator_token=token, max_body_bytes=config.api.max_body_bytes),
+                host=host,
+                port=port,
+                log_level="warning",
+            )
         elif args.command == "analyze-video":
             from .perception import RectZone, RTSPMotionSource
 

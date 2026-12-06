@@ -1055,3 +1055,123 @@ def test_cli_transform_and_catalog_head_workflows(tmp_path, capsys):
     head = json.loads(capsys.readouterr().out)
     assert head["schema"] == "roompulse.catalog-head.v1"
     assert head["sequence_hint"] == 3
+
+
+def test_node_config_is_typed_strict_and_resolves_relative_paths(tmp_path):
+    from roompulse_core.config import load_node_config
+
+    _secret, public = generate_keypair()
+    config_path = tmp_path / "node.yaml"
+    config_path.write_text(
+        "node_id: venue-a\n"
+        "data_dir: data\n"
+        "trust:\n"
+        f"  accepted_signers: ['{public}']\n"
+        "api:\n"
+        "  operator_token_file: token\n"
+    )
+    config = load_node_config(config_path)
+    assert config.node_id == "venue-a"
+    assert config.data_dir == tmp_path / "data"
+    assert config.api.operator_token_file == tmp_path / "token"
+    assert config.trust.accepted_signers == [public]
+    bad_path = tmp_path / "bad.yaml"
+    bad_path.write_text("strict_serverless: false\n")
+    with pytest.raises(ValueError):
+        load_node_config(bad_path)
+
+
+def test_operator_token_file_requires_private_permissions(tmp_path):
+    from roompulse_core.config import read_operator_token
+
+    token_path = tmp_path / "token"
+    token_path.write_text("0123456789abcdef")
+    token_path.chmod(0o600)
+    assert read_operator_token(token_path) == "0123456789abcdef"
+    token_path.chmod(0o644)
+    with pytest.raises(ValueError, match="group/others"):
+        read_operator_token(token_path)
+
+
+def test_operator_api_bearer_auth_security_headers_and_body_limit(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import MAX_CONTROL_ZONES, create_app
+
+    store = NodeStore(tmp_path / "api-security.sqlite3")
+    app = create_app(store, operator_token="0123456789abcdef", max_body_bytes=32768)
+    client = TestClient(app)
+    assert client.get("/health").status_code == 200
+    assert client.get("/").status_code == 200
+    unauthorized = client.get("/catalog")
+    assert unauthorized.status_code == 401
+    wrong = client.get("/catalog", headers={"Authorization":"Bearer wrong"})
+    assert wrong.status_code == 401
+    authorized = client.get("/catalog", headers={"Authorization":"Bearer 0123456789abcdef"})
+    assert authorized.status_code == 200
+    assert authorized.headers["x-content-type-options"] == "nosniff"
+    assert authorized.headers["cache-control"] == "no-store"
+    assert "default-src 'self'" in authorized.headers["content-security-policy"]
+    too_many_zones = [{"zone_id":f"z{i}","occupancy":0,"active_ratio":0,"motion_energy":0,"beat_alignment":0,"phase_coherence":0,"density":0,"turbulence":0} for i in range(MAX_CONTROL_ZONES + 1)]
+    response = client.post("/control-step", headers={"Authorization":"Bearer 0123456789abcdef"}, json={"zones":too_many_zones})
+    assert response.status_code == 422
+    oversized = client.post("/control-step", headers={"Authorization":"Bearer 0123456789abcdef","Content-Type":"application/json"}, content=b'{"zones":[]}' + b" " * 40000)
+    assert oversized.status_code == 413
+    store.close()
+
+
+def test_cli_keygen_secret_file_and_configured_store(tmp_path, capsys, monkeypatch):
+    from roompulse_core.cli import main
+
+    key_path = tmp_path / "secret.key"
+    assert main(["keygen", "--secret-out", str(key_path)]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert "secret_key_b64" not in output
+    assert key_path.stat().st_mode & 0o777 == 0o600
+    config_path = tmp_path / "node.yaml"
+    config_path.write_text("data_dir: data\n")
+    monkeypatch.chdir(tmp_path)
+    assert main(["--config", str(config_path), "publish-sample", "--secret-file", str(key_path)]) == 0
+    assert (tmp_path / "data" / "catalog.sqlite3").exists()
+
+
+def test_cli_rejects_non_loopback_api_without_token(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    code = main(["--store", str(tmp_path / "catalog.sqlite3"), "serve-api", "--host", "0.0.0.0"])
+    assert code == 2
+    assert "requires an operator token" in capsys.readouterr().err
+
+
+def test_bundle_writer_refuses_clobbering_nonmatching_directory(tmp_path):
+    secret, _public = generate_keypair()
+    artifact = make_artifact(secret)
+    bundle = write_bundle(artifact, tmp_path / "bundle")
+    assert write_bundle(artifact, bundle) == bundle
+    other = make_artifact(secret, {"summary":"other"})
+    with pytest.raises(FileExistsError, match="refusing to overwrite"):
+        write_bundle(other, bundle)
+    assert (bundle / "artifact.json").exists()
+
+
+def test_publication_queue_exports_validated_artifacts_and_records_failures(tmp_path):
+    from roompulse_core.bundles import artifact_storage_token, read_bundle
+    from roompulse_core.publication import process_publication_queue
+
+    secret, _public = generate_keypair()
+    store = NodeStore(tmp_path / "catalog.sqlite3")
+    artifact = make_artifact(secret)
+    publish_local_artifact(artifact, store)
+    results = process_publication_queue(store, tmp_path / "bundles")
+    assert results[0]["status"] == "exported"
+    token = artifact_storage_token(artifact.artifact_id)
+    assert "/" not in token and "+" not in token and "=" not in token
+    assert read_bundle(tmp_path / "bundles" / token).artifact_id == artifact.artifact_id
+    assert store.queue_entries()[0]["status"] == "exported"
+    quarantined = make_artifact(secret, {"summary":"quarantined"})
+    store.upsert_artifact(quarantined, "quarantined")
+    store.enqueue_publication(quarantined.artifact_id)
+    failed = process_publication_queue(store, tmp_path / "bundles")
+    assert any(row["status"] == "failed" for row in failed)
+    store.close()
