@@ -1027,3 +1027,31 @@ def test_ordered_trusted_revocation_survives_target_reingest_and_blocks_queue(tm
     with pytest.raises(ValueError, match="revoked artifact"):
         store.enqueue_publication(target.artifact_id)
     store.close()
+
+
+def test_cli_transform_and_catalog_head_workflows(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    metrics_path = tmp_path / "metrics.json"
+    metrics_path.write_text(json.dumps([
+        {"zone_id":"floor","occupancy":10,"active_ratio":.5,"motion_energy":.5,"camera_confidence":.8},
+        {"zone_id":"floor","occupancy":12,"active_ratio":.4,"motion_energy":.4,"camera_confidence":.5},
+    ]))
+    assert main(["fuse-metrics", str(metrics_path)]) == 0
+    fused = json.loads(capsys.readouterr().out)
+    assert len(fused) == 1
+    assert fused[0]["zone_id"] == "floor"
+
+    observations_path = tmp_path / "calibration.json"
+    observations_path.write_text(json.dumps([
+        {"zone_id":"floor","sensor_occupancy":8,"manual_occupancy":10},
+        {"zone_id":"floor","sensor_occupancy":10,"manual_occupancy":12},
+    ]))
+    assert main(["calibrate", str(observations_path)]) == 0
+    calibration = json.loads(capsys.readouterr().out)
+    assert calibration["summary"]["zones"]["floor"]["sample_count"] == 2
+
+    assert main(["catalog-head-payload", "artifact-id", "--sequence-hint", "3"]) == 0
+    head = json.loads(capsys.readouterr().out)
+    assert head["schema"] == "roompulse.catalog-head.v1"
+    assert head["sequence_hint"] == 3
