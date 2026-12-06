@@ -572,3 +572,97 @@ def test_mixxx_adapter_maps_bounded_strong_intensity_deltas(monkeypatch):
     assert adapter.apply_intent(decision(2)).applied is True
     assert adapter.apply_intent(decision(-2)).applied is True
     assert sent == ["/[Channel1]/volume_up", "/[Channel1]/volume_down"]
+
+
+def test_secure_aggregation_threshold_share_roundtrip_and_quorum_failure():
+    from roompulse_core.secure_aggregation import (
+        SecureAggregationError,
+        combine_secure_shares,
+        split_numeric_parameters,
+    )
+
+    parameters = {"weights": [0.1, -0.25, 2.5], "bias": [0.01]}
+    material = split_numeric_parameters(parameters, threshold=2, share_count=3)
+    assert material["scheme"] == "roompulse.shamir-fixedpoint.v1"
+    combined = combine_secure_shares(material["shares"][:2], threshold=2)
+    assert combined["weights"] == pytest.approx(parameters["weights"], abs=1e-6)
+    assert combined["bias"] == pytest.approx(parameters["bias"], abs=1e-6)
+    with pytest.raises(SecureAggregationError):
+        combine_secure_shares(material["shares"][:1], threshold=2)
+
+
+def test_trust_policy_enforces_age_and_trusted_revocation():
+    from datetime import UTC, datetime
+
+    from roompulse_core.rollback import create_rollback
+    from roompulse_core.trust import TrustPolicy, evaluate_model_artifact
+    from roompulse_core.validation import create_validation_attestation
+
+    model_secret, model_pub = generate_keypair()
+    val_secret, val_pub = generate_keypair()
+    content = ArtifactContent(
+        artifact_type="model_update", created_bucket="2026-01-02T03", publisher_pubkey=model_pub,
+        license="AGPL-3.0-or-later", payload={"parameters":{"w":[0.1]}},
+    )
+    model = SignedArtifact.from_content(content, [sign_content(content, model_secret)])
+    att = create_validation_attestation(val_secret, model.artifact_id, "pass")
+    policy = TrustPolicy(
+        accepted_publishers={model_pub}, accepted_validators={val_pub}, validator_quorum=1,
+        max_artifact_age_hours=2,
+    )
+    now = datetime(2026, 1, 2, 4, 30, tzinfo=UTC)
+    assert evaluate_model_artifact(model, [att], policy, now=now).adopt is True
+    stale_now = datetime(2026, 1, 2, 6, 1, tzinfo=UTC)
+    assert "age" in evaluate_model_artifact(model, [att], policy, now=stale_now).reason
+    rollback = create_rollback(model_secret, model.artifact_id, None, "bad validation")
+    decision = evaluate_model_artifact(model, [att], policy, [rollback], now)
+    assert decision.adopt is False
+    assert "revoked" in decision.reason
+
+
+def test_ingested_revocation_marks_existing_target_revoked(tmp_path):
+    from roompulse_core.rollback import create_rollback
+
+    secret, public = generate_keypair()
+    store = NodeStore(tmp_path / "node.sqlite3")
+    target = make_artifact(secret)
+    publish_local_artifact(target, store)
+    rollback = create_rollback(secret, target.artifact_id, None, "operator rollback")
+    result = ingest_artifact_bytes(rollback.to_json_bytes(), store, {public})
+    assert result.status == "validated"
+    assert store.artifact_status(target.artifact_id) == "revoked"
+    store.close()
+
+
+def test_replay_validation_attestation_uses_only_aggregate_metrics():
+    from roompulse_core.validation import (
+        create_replay_validation_attestation,
+        replay_control_event_metrics,
+    )
+
+    secret, _ = generate_keypair()
+    events = [
+        {"reward": 0.2, "event_json": '{"decision":{"action":"maintain"}}'},
+        {"reward": 0.1, "event_json": '{"decision":{"action":"maintain"}}'},
+        {"reward": -0.05, "event_json": '{"decision":{"action":"reduce-or-change-channel"}}'},
+    ]
+    metrics = replay_control_event_metrics(events)
+    assert metrics["event_count"] == 3
+    assert metrics["actions"]["maintain"] == 2
+    att = create_replay_validation_attestation(secret, "target", events, min_events=3)
+    assert att.content.payload["result"] == "pass"
+    assert "event_json" not in json.dumps(att.content.payload)
+
+
+def test_secure_share_artifacts_reconstruct_model_parameters():
+    from roompulse_core.secure_aggregation import (
+        combine_secure_model_share_artifacts,
+        create_secure_model_share_artifacts,
+    )
+
+    secret, _ = generate_keypair()
+    artifacts = create_secure_model_share_artifacts(secret, {"w": [0.3, -0.2]}, 2, 3)
+    assert len(artifacts) == 3
+    result = combine_secure_model_share_artifacts(artifacts[:2])
+    assert result["input_shares"] == 2
+    assert result["parameters"]["w"] == pytest.approx([0.3, -0.2], abs=1e-6)

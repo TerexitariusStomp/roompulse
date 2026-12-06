@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from .artifacts import SignedArtifact
 from .crypto import verify_content_signature
 from .privacy import enforce_public_privacy
+from .rollback import apply_revocation
 from .store import NodeStore
 
 MAX_ARTIFACT_BYTES = 1_048_576
@@ -43,6 +44,8 @@ def ingest_artifact_bytes(
     status = "validated" if trusted else "quarantined"
     reason = "trusted signer" if trusted else "valid artifact from untrusted signer; quarantined"
     store.upsert_artifact(artifact, status)
+    if artifact.content.artifact_type == "revocation":
+        apply_revocation(store, artifact)
     store.audit(
         "roompulse-federation",
         "artifact-ingested",
