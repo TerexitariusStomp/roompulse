@@ -996,3 +996,34 @@ def test_control_loop_can_include_guarded_lighting_result():
     result = run_control_step([zone], EnvironmentalContext(track_section="buildup"), GuardedPlaybackOrchestrator(SimulatedPlaybackAdapter()), lighting_adapter=lighting, check_resources=False)
     assert result["lighting_result"]["adapter"] == "artnet-lighting"
     assert "dry_run" in result["lighting_result"]["detail"]
+
+
+def test_untrusted_third_party_revocation_cannot_revoke_target(tmp_path):
+    from roompulse_core.rollback import create_rollback
+
+    target_secret, target_public = generate_keypair()
+    attacker_secret, attacker_public = generate_keypair()
+    store = NodeStore(tmp_path / "revocation-security.sqlite3")
+    target = make_artifact(target_secret)
+    ingest_artifact_bytes(target.to_json_bytes(), store, {target_public})
+    attack = create_rollback(attacker_secret, target.artifact_id, None, "malicious revocation")
+    ingest_artifact_bytes(attack.to_json_bytes(), store, {target_public, attacker_public})
+    assert store.artifact_status(target.artifact_id) == "validated"
+    store.close()
+
+
+def test_ordered_trusted_revocation_survives_target_reingest_and_blocks_queue(tmp_path):
+    from roompulse_core.rollback import create_rollback
+
+    revoker_secret, revoker_public = generate_keypair()
+    publisher_secret, publisher_public = generate_keypair()
+    store = NodeStore(tmp_path / "revocation-order.sqlite3")
+    target = make_artifact(publisher_secret)
+    rollback = create_rollback(revoker_secret, target.artifact_id, None, "failed validation")
+    ingest_artifact_bytes(rollback.to_json_bytes(), store, {revoker_public}, trusted_revokers={revoker_public})
+    result = ingest_artifact_bytes(target.to_json_bytes(), store, {publisher_public}, trusted_revokers={revoker_public})
+    assert result.status == "validated"
+    assert store.artifact_status(target.artifact_id) == "revoked"
+    with pytest.raises(ValueError, match="revoked artifact"):
+        store.enqueue_publication(target.artifact_id)
+    store.close()

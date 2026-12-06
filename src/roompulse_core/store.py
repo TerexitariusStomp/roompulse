@@ -106,6 +106,12 @@ class NodeStore:
                     (artifact.artifact_id, body),
                 )
 
+    def artifacts_of_type(self, artifact_type: str) -> list[SignedArtifact]:
+        rows = self.db.execute(
+            "SELECT artifact_json FROM artifacts WHERE artifact_type=?", (artifact_type,)
+        ).fetchall()
+        return [SignedArtifact.from_json_bytes(row["artifact_json"].encode("utf-8")) for row in rows]
+
     def get_artifact(self, artifact_id: str) -> SignedArtifact | None:
         row = self.db.execute(
             "SELECT artifact_json FROM artifacts WHERE artifact_id=?", (artifact_id,)
@@ -151,8 +157,11 @@ class NodeStore:
         return [dict(row) for row in rows]
 
     def enqueue_publication(self, artifact_id: str) -> None:
-        if self.artifact_status(artifact_id) is None:
+        status = self.artifact_status(artifact_id)
+        if status is None:
             raise KeyError(f"unknown artifact: {artifact_id}")
+        if status == "revoked":
+            raise ValueError(f"revoked artifact must not be published: {artifact_id}")
         with self.db:
             self.db.execute(
                 """

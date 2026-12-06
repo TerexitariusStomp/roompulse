@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from .artifacts import SignedArtifact
 from .crypto import verify_content_signature
 from .privacy import enforce_public_privacy
-from .rollback import apply_revocation
+from .rollback import apply_revocation, revoked_target_id
 from .store import NodeStore
 
 MAX_ARTIFACT_BYTES = 1_048_576
@@ -30,10 +30,22 @@ def validate_signed_artifact(artifact: SignedArtifact) -> None:
         raise ValueError("no valid publisher signature")
 
 
+def _authorized_revocation(
+    revocation: SignedArtifact,
+    target: SignedArtifact | None,
+    trusted_revokers: set[str],
+) -> bool:
+    if target is None:
+        return False
+    publisher = revocation.content.publisher_pubkey
+    return publisher == target.content.publisher_pubkey or publisher in trusted_revokers
+
+
 def ingest_artifact_bytes(
     data: bytes,
     store: NodeStore,
     accepted_signers: set[str] | None = None,
+    trusted_revokers: set[str] | None = None,
 ) -> IngestResult:
     if len(data) > MAX_ARTIFACT_BYTES:
         raise ValueError("artifact exceeds 1 MiB prototype transport limit")
@@ -44,12 +56,26 @@ def ingest_artifact_bytes(
     status = "validated" if trusted else "quarantined"
     reason = "trusted signer" if trusted else "valid artifact from untrusted signer; quarantined"
     store.upsert_artifact(artifact, status)
+    revokers = trusted_revokers or set()
+    revocation_applied = False
+    revocation_ignored = False
     if artifact.content.artifact_type == "revocation":
-        apply_revocation(store, artifact)
+        target_id = revoked_target_id(artifact)
+        target = store.get_artifact(target_id) if target_id else None
+        if _authorized_revocation(artifact, target, revokers):
+            revocation_applied = apply_revocation(store, artifact)
+        else:
+            revocation_ignored = target is not None
+    else:
+        for revocation in store.artifacts_of_type("revocation"):
+            if revoked_target_id(revocation) == artifact.artifact_id and _authorized_revocation(
+                revocation, artifact, revokers
+            ):
+                revocation_applied = apply_revocation(store, revocation) or revocation_applied
     store.audit(
         "roompulse-federation",
         "artifact-ingested",
-        {"status": status, "reason": reason},
+        {"status": status, "reason": reason, "revocation_applied": revocation_applied, "revocation_ignored": revocation_ignored},
         artifact.artifact_id,
     )
     return IngestResult(artifact.artifact_id, status, reason)

@@ -51,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest = sub.add_parser("ingest")
     ingest.add_argument("artifact_file")
     ingest.add_argument("--trusted-key", action="append", default=[])
+    ingest.add_argument("--trusted-revoker", action="append", default=[])
 
     export = sub.add_parser("export")
     export.add_argument("artifact_id")
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     imp = sub.add_parser("import-bundle")
     imp.add_argument("bundle_dir")
     imp.add_argument("--trusted-key", action="append", default=[])
+    imp.add_argument("--trusted-revoker", action="append", default=[])
 
     manual = sub.add_parser("manual-export")
     manual.add_argument("bundle_dir")
@@ -109,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "ingest":
             data = Path(args.artifact_file).read_bytes()
-            result = ingest_artifact_bytes(data, store, set(args.trusted_key))
+            result = ingest_artifact_bytes(data, store, set(args.trusted_key), trusted_revokers=set(args.trusted_revoker))
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "export":
             artifact = store.get_artifact(args.artifact_id)
@@ -120,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "import-bundle":
             artifact = read_bundle(args.bundle_dir)
             result = ingest_artifact_bytes(
-                artifact.to_json_bytes(), store, set(args.trusted_key)
+                artifact.to_json_bytes(), store, set(args.trusted_key), trusted_revokers=set(args.trusted_revoker)
             )
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "manual-export":

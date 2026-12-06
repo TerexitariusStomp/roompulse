@@ -40,6 +40,7 @@ def apply_revocation(store: NodeStore, revocation: SignedArtifact) -> bool:
     if target is None:
         return False
     store.upsert_artifact(target, "revoked")
+    store.mark_queue(target_id, "revoked", "artifact revoked")
     store.audit(
         "roompulse-rollback",
         "artifact-revoked",
