@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from .playback import ControlResult, PlaybackAdapter, PlaybackCapabilities
+from .playback_semantics import SemanticMappingSafety, semantic_slot, validate_semantic_decision
 from .policy import PolicyDecision
 
 
@@ -76,12 +77,19 @@ class MixxxOSCCommand(BaseModel):
         return validate_osc_address(value)
 
 
-class MixxxCommandMapping(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class MixxxCommandMapping(SemanticMappingSafety):
     intensify_command: str | MixxxOSCCommand | None = None
     maintain_command: str | MixxxOSCCommand | None = None
     reduce_command: str | MixxxOSCCommand | None = None
+    safety_hold_command: str | MixxxOSCCommand | None = None
+
+    def command_for(self, decision: PolicyDecision) -> str | MixxxOSCCommand | None:
+        return {
+            "safety_hold": self.safety_hold_command or self.reduce_command,
+            "intensify": self.intensify_command,
+            "maintain": self.maintain_command,
+            "reduce": self.reduce_command,
+        }[semantic_slot(decision)]
 
     @classmethod
     def load(cls, path: str | Path) -> MixxxCommandMapping:
@@ -102,6 +110,12 @@ class MixxxOSCAdapter(PlaybackAdapter):
         self.host = host
         self.port = port
         self.mapping = mapping
+        self.capabilities = PlaybackCapabilities(
+            query=False,
+            execute=True,
+            semantic_energy_control=mapping is not None,
+            library_control=False,
+        )
 
     def send(self, command: str | MixxxOSCCommand) -> None:
         # Semantic validation belongs in the operator config; this validates only OSC wire format.
@@ -112,17 +126,27 @@ class MixxxOSCAdapter(PlaybackAdapter):
             sock.sendto(packet, (self.host, self.port))
 
     def apply_intent(self, decision: PolicyDecision) -> ControlResult:
-        direction = 1 if decision.intensity_delta > 0 else -1 if decision.intensity_delta < 0 else 0
-        command = {
-            1: self.mapping.intensify_command if self.mapping else None,
-            -1: self.mapping.reduce_command if self.mapping else None,
-            0: self.mapping.maintain_command if self.mapping else None,
-        }[direction]
+        command = self.mapping.command_for(decision) if self.mapping else None
         if not command:
             return ControlResult(False, self.name, "no explicit Mixxx OSC command configured", {"action": decision.action.value})
+        errors = validate_semantic_decision(decision, self.mapping) if self.mapping else ["missing mapping"]
+        try:
+            normalized = normalize_mixxx_command(command)
+            if self.mapping and self.mapping.command_allow_prefixes and not any(
+                normalized.address.startswith(prefix) for prefix in self.mapping.command_allow_prefixes
+            ):
+                errors.append("OSC address is outside operator-configured allow prefixes")
+        except (TypeError, ValueError) as exc:
+            errors.append(str(exc))
+            normalized = None
+        payload = {"action": decision.action.value, "semantic_slot": semantic_slot(decision)}
+        if errors:
+            return ControlResult(False, self.name, "semantic Mixxx mapping rejected intent: " + "; ".join(errors), payload)
+        if self.mapping and self.mapping.dry_run:
+            payload["command"] = normalized.model_dump(mode="json", exclude_none=True) if normalized else None
+            return ControlResult(False, self.name, "semantic command validated but dry_run is enabled", payload)
         try:
             self.send(command)
-            normalized = normalize_mixxx_command(command)
         except (TypeError, ValueError) as exc:
             return ControlResult(False, self.name, f"invalid explicit Mixxx OSC command: {exc}", {"action": decision.action.value})
         except OSError as exc:

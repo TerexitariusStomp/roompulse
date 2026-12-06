@@ -561,6 +561,8 @@ def test_mixxx_adapter_maps_bounded_strong_intensity_deltas(monkeypatch):
         intensify_command="/[Channel1]/volume_up",
         reduce_command="/[Channel1]/volume_down",
         maintain_command="/[Channel1]/noop",
+        dry_run=False,
+        max_abs_intensity_delta=2,
     )
     adapter = MixxxOSCAdapter(mapping=mapping)
     sent = []
@@ -792,3 +794,58 @@ def test_persistent_seed_daemon_restores_manifest_and_applies_resource_pause(tmp
         assert restored.status()[0]["name"] == "bundle"
     finally:
         restored.stop()
+
+
+def test_semantic_mixxx_mapping_defaults_to_dry_run_and_enforces_allowlist():
+    from roompulse_core.mixxx_adapter import MixxxCommandMapping, MixxxOSCAdapter
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+
+    decision = PolicyDecision(action=PolicyAction.INTENSIFY_AFTER_SECTION, intensity_delta=1, suppress_intensification=False, requires_human_confirmation=False, transition_timing="post-drop-or-next-phrase", rationale="test", confidence=1)
+    mapping = MixxxCommandMapping(
+        intensify_command="/[Channel1]/volume_up",
+        command_allow_prefixes=["/[Channel1]/"],
+        require_known_transition_timing=True,
+        allowed_transition_timings=["post-drop-or-next-phrase"],
+    )
+    adapter = MixxxOSCAdapter(mapping=mapping)
+    result = adapter.apply_intent(decision)
+    assert result.applied is False
+    assert "dry_run" in result.detail
+    bad = MixxxOSCAdapter(mapping=mapping.model_copy(update={"command_allow_prefixes":["/[Channel2]/"]}))
+    rejected = bad.apply_intent(decision)
+    assert "allow prefixes" in rejected.detail
+
+
+def test_semantic_mixxx_mapping_blocks_human_confirmation_even_without_orchestrator():
+    from roompulse_core.mixxx_adapter import MixxxCommandMapping, MixxxOSCAdapter
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+
+    mapping = MixxxCommandMapping(reduce_command="/[Channel1]/volume_down", dry_run=False)
+    adapter = MixxxOSCAdapter(mapping=mapping)
+    decision = PolicyDecision(action=PolicyAction.REDUCE_OR_CHANGE_CHANNEL, intensity_delta=-1, suppress_intensification=True, requires_human_confirmation=True, transition_timing="next-section-boundary", rationale="test", confidence=1)
+    assert "human confirmation" in adapter.apply_intent(decision).detail
+
+
+def test_semantic_virtualdj_mapping_validation_dry_run_and_execution(monkeypatch):
+    from roompulse_core.playback_mapping import MappedVirtualDJAdapter, VirtualDJMappingConfig
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+
+    decision = PolicyDecision(action=PolicyAction.INTENSIFY_AFTER_SECTION, intensity_delta=1, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next-phrase", rationale="test", confidence=1)
+    mapping = VirtualDJMappingConfig(
+        intensify_command="deck master effect_active 'energy' on",
+        require_known_transition_timing=True,
+        allowed_transition_timings=["next-phrase"],
+        command_allow_prefixes=["deck master"],
+    )
+    adapter = MappedVirtualDJAdapter(mapping)
+    dry = adapter.apply_intent(decision)
+    assert dry.applied is False
+    assert "dry_run" in dry.detail
+
+    unsafe = MappedVirtualDJAdapter(mapping.model_copy(update={"intensify_command":"system delete everything", "dry_run":False}))
+    assert "deny list" in unsafe.apply_intent(decision).detail
+
+    live = MappedVirtualDJAdapter(mapping.model_copy(update={"dry_run":False}))
+    monkeypatch.setattr(live, "execute", lambda command: "ok")
+    assert live.apply_intent(decision).applied is True
+    assert live.capabilities.semantic_energy_control is True

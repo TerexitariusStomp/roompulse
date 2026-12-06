@@ -5,38 +5,66 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
-
 from .playback import ControlResult, VirtualDJNetworkControlAdapter
+from .playback_semantics import (
+    SemanticMappingSafety,
+    semantic_slot,
+    validate_command_text,
+    validate_semantic_decision,
+)
 from .policy import PolicyDecision
 
 
-class VirtualDJMappingConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class VirtualDJMappingConfig(SemanticMappingSafety):
+    """Venue/DJ-approved semantic VDJscript mapping.
+
+    Commands are explicit operator configuration, not reverse-engineered defaults. Execution is
+    a dry run unless `dry_run` is explicitly set false after local validation.
+    """
 
     intensify_command: str | None = None
     maintain_command: str | None = None
     reduce_command: str | None = None
+    safety_hold_command: str | None = None
     require_explicit_commands: bool = True
 
     @classmethod
     def load(cls, path: str | Path) -> VirtualDJMappingConfig:
         return cls.model_validate(json.loads(Path(path).read_text()))
 
+    def command_for(self, decision: PolicyDecision) -> str | None:
+        return {
+            "safety_hold": self.safety_hold_command or self.reduce_command,
+            "intensify": self.intensify_command,
+            "maintain": self.maintain_command,
+            "reduce": self.reduce_command,
+        }[semantic_slot(decision)]
+
 
 class MappedVirtualDJAdapter(VirtualDJNetworkControlAdapter):
     def __init__(self, mapping: VirtualDJMappingConfig, **kwargs):
         super().__init__(**kwargs)
         self.mapping = mapping
+        self.capabilities = type(self.capabilities)(
+            query=self.capabilities.query,
+            execute=self.capabilities.execute,
+            semantic_energy_control=True,
+            library_control=self.capabilities.library_control,
+        )
 
     def apply_intent(self, decision: PolicyDecision) -> ControlResult:
-        if decision.intensity_delta > 0:
-            command = self.mapping.intensify_command
-        elif decision.intensity_delta < 0:
-            command = self.mapping.reduce_command
-        else:
-            command = self.mapping.maintain_command
+        command = self.mapping.command_for(decision)
         if not command:
-            return ControlResult(False, self.name, "no explicit operator-configured command for intent", {"action": decision.action.value})
-        response = self.execute(command)
-        return ControlResult(True, self.name, "explicit configured VDJscript command executed", {"command": command, "response": response})
+            return ControlResult(False, self.name, "no explicit operator-configured command for semantic intent", {"action": decision.action.value})
+        errors = validate_semantic_decision(decision, self.mapping) + validate_command_text(command, self.mapping)
+        payload = {"action": decision.action.value, "semantic_slot": semantic_slot(decision), "command": command}
+        if errors:
+            return ControlResult(False, self.name, "semantic playback mapping rejected intent: " + "; ".join(errors), payload)
+        if self.mapping.dry_run:
+            return ControlResult(False, self.name, "semantic command validated but dry_run is enabled", payload)
+        try:
+            response = self.execute(command)
+        except OSError as exc:
+            return ControlResult(False, self.name, f"VirtualDJ command not executed: {exc}", payload)
+        payload["response"] = response
+        return ControlResult(True, self.name, "explicit validated VDJscript command executed", payload)
