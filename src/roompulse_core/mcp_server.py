@@ -24,28 +24,28 @@ def create_mcp_server(service: RoomPulseAgentService):
         return service.tool_manifest()
 
     @server.tool()
-    def search_public_catalog(query: str = "", limit: int = 20, agent_id: str = "mcp-agent") -> dict:
+    def search_public_catalog(query: str = "", limit: int = 20) -> dict:
         """Search public anonymized artifact metadata in the local replicated catalog."""
-        return service.search_public_catalog(query=query, limit=limit, agent_id=agent_id)
+        return service.search_public_catalog(query=query, limit=limit, agent_id="mcp-agent")
 
     @server.tool()
-    def get_public_artifact(artifact_id: str, agent_id: str = "mcp-agent") -> dict:
+    def get_public_artifact(artifact_id: str) -> dict:
         """Fetch one public anonymized artifact by content identifier."""
-        return service.get_public_artifact(artifact_id=artifact_id, agent_id=agent_id)
+        return service.get_public_artifact(artifact_id=artifact_id, agent_id="mcp-agent")
 
     @server.tool()
-    def submit_artifact_proposal(artifact_json: str, agent_id: str = "mcp-agent") -> dict:
+    def submit_artifact_proposal(artifact_json: str) -> dict:
         """Submit a signed privacy-safe artifact proposal; never publishes automatically."""
         return service.submit_artifact_proposal(
             artifact_json=artifact_json,
-            agent_id=agent_id,
+            agent_id="mcp-agent",
         )
 
     @server.tool()
-    def publication_privacy_preview(artifact_id: str, agent_id: str = "mcp-agent") -> dict:
+    def publication_privacy_preview(artifact_id: str) -> dict:
         """Preview whether a local artifact passes deterministic publication privacy checks."""
         return service.publication_privacy_preview(
-            artifact_id=artifact_id, agent_id=agent_id
+            artifact_id=artifact_id, agent_id="mcp-agent"
         )
 
     return server

@@ -1525,3 +1525,22 @@ def test_sqlite_store_and_wal_sidecars_are_owner_only(tmp_path):
         if path.exists():
             assert path.stat().st_mode & 0o777 == 0o600
     store.close()
+
+
+def test_secure_share_reconstruction_rejects_noncanonical_or_out_of_field_values():
+    from roompulse_core.secure_aggregation import (
+        SecureAggregationError,
+        combine_secure_shares,
+        split_numeric_parameters,
+    )
+
+    material = split_numeric_parameters({"x": [1.0]}, 2, 3)
+    shares = material["shares"][:2]
+    shares[0]["parameters"]["x"][0] = "9" * 100
+    with pytest.raises(SecureAggregationError, match="canonical field-element"):
+        combine_secure_shares(shares, 2)
+    material = split_numeric_parameters({"x": [1.0]}, 2, 3)
+    shares = material["shares"][:2]
+    shares[0]["parameters"]["x"][0] = str(2**127 - 1)
+    with pytest.raises(SecureAggregationError, match="prime field"):
+        combine_secure_shares(shares, 2)

@@ -117,8 +117,19 @@ def combine_secure_shares(shares: list[dict[str, Any]], threshold: int) -> dict[
                         continue
                     numerator = (numerator * (-x_j)) % PRIME
                     denominator = (denominator * (x_i - x_j)) % PRIME
+                raw_share_value = parameters_i[name][index]
+                if isinstance(raw_share_value, str):
+                    if len(raw_share_value) > 40 or not raw_share_value.isdigit():
+                        raise SecureAggregationError("share values must be canonical field-element integers")
+                    share_value = int(raw_share_value)
+                elif isinstance(raw_share_value, int) and not isinstance(raw_share_value, bool):
+                    share_value = raw_share_value
+                else:
+                    raise SecureAggregationError("share values must be canonical field-element integers")
+                if not 0 <= share_value < PRIME:
+                    raise SecureAggregationError("share values must be within the prime field")
                 lagrange = numerator * pow(denominator, -1, PRIME) % PRIME
-                total = (total + int(parameters_i[name][index]) * lagrange) % PRIME
+                total = (total + share_value * lagrange) % PRIME
             result[name].append(_decode_signed(total) / FIXED_POINT_SCALE)
     return result
 
