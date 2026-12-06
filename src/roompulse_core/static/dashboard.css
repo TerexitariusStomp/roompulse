@@ -219,6 +219,39 @@
       background: var(--panel-strong);
       box-shadow: none;
     }
+
+    .emergency-control {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 16px;
+      padding: 12px;
+      border: 1px solid rgba(229, 99, 122, .45);
+      background: rgba(229, 99, 122, .08);
+    }
+    .emergency-control.engaged {
+      border-color: var(--risk);
+      background: rgba(229, 99, 122, .18);
+    }
+    .emergency-control strong { display: block; }
+    .emergency-control .secondary-note { margin: 2px 0 0; }
+    .emergency-button {
+      border: 1px solid var(--risk);
+      padding: 10px 12px;
+      color: #fff4f6;
+      background: #9f2f45;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    .emergency-button:hover { background: #bd3c54; }
+    .emergency-button.release {
+      color: var(--text);
+      background: var(--panel-strong);
+      border-color: var(--line);
+    }
+    .emergency-button:disabled { cursor: wait; opacity: .65; }
+
     .secondary-note {
       margin: 12px 0 0;
       color: var(--muted);

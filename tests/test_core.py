@@ -1406,7 +1406,7 @@ def test_readiness_endpoint_reports_schema_audit_and_queue_state(tmp_path):
     ready = client.get("/ready")
     assert ready.status_code == 200
     assert ready.json()["status"] == "ready"
-    assert ready.json()["schema_version"] == 1
+    assert ready.json()["schema_version"] == 2
     store.close()
 
 
@@ -1691,3 +1691,59 @@ def test_model_aggregation_rejects_missing_validator_quorum(tmp_path, capsys):
     assert output["adopted_updates"] == 0
     assert output["input_updates"] == 0
     assert output["rejected"][0]["reason"] == "missing trusted publisher or validator quorum"
+
+
+def test_emergency_stop_blocks_api_and_daemon_control(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+    from roompulse_core.cli import main
+
+    store_path = tmp_path / "emergency.sqlite3"
+    assert main(["--store", str(store_path), "emergency-stop"]) == 0
+    store = NodeStore(store_path)
+    client = TestClient(create_app(store))
+    response = client.post("/control-step", json={"zones": []})
+    assert response.status_code == 200
+    assert response.json()["emergency_stop"] is True
+    assert response.json()["playback_result"]["applied"] is False
+    assert "emergency stop" in response.json()["playback_result"]["detail"]
+    assert client.get("/emergency-stop").json()["engaged"] is True
+    store.close()
+
+    metrics_path = tmp_path / "metrics.json"
+    metrics_path.write_text(json.dumps({"zones":[{
+        "zone_id":"floor","role":"dancefloor","occupancy":5,"active_ratio":.5,"motion_energy":.5,
+        "beat_alignment":.5,"phase_coherence":.5,"density":.3,"turbulence":.1,"confidence":.8
+    }]}))
+    assert main([
+        "--store", str(store_path), "control-daemon", "--metrics-json", str(metrics_path),
+        "--iterations", "1", "--interval", "0.1"
+    ]) == 0
+    store = NodeStore(store_path)
+    event = json.loads(store.control_events(1)[0]["event_json"])
+    assert event["emergency_stop"] is True
+    assert event["playback_result"]["applied"] is False
+    store.close()
+    assert main(["--store", str(store_path), "release-emergency-stop"]) == 0
+    store = NodeStore(store_path)
+    assert store.get_node_state("emergency_stop") == "released"
+    store.close()
+
+
+def test_store_schema_migrates_to_version_two(tmp_path):
+    store = NodeStore(tmp_path / "schema.sqlite3")
+    assert store.schema_version() == 2
+    store.close()
+
+
+def test_dashboard_contains_authenticated_emergency_stop_controls():
+    from importlib import resources
+
+    html = resources.files("roompulse_core.static").joinpath("dashboard.html").read_text()
+    js = resources.files("roompulse_core.static").joinpath("dashboard.js").read_text()
+    assert "emergency-toggle" in html
+    assert "/emergency-stop/engage" in js
+    assert "/emergency-stop/release" in js
+    assert "confirm(" in js

@@ -9,11 +9,11 @@ from importlib import resources
 from typing import Any
 
 from .agent import RoomPulseAgentService
-from .control_loop import run_control_step
+from .control_loop import EMERGENCY_STOP_KEY, run_control_step
 from .playback import GuardedPlaybackOrchestrator, SimulatedPlaybackAdapter
 from .rewards import control_event_payload
 from .room_state import EnvironmentalContext, ZoneMetrics
-from .store import NodeStore
+from .store import STORE_SCHEMA_VERSION, NodeStore
 
 try:
     from fastapi import Request as OperatorRequest
@@ -160,7 +160,7 @@ def create_app(
         database_ok = store.ping()
         audit = store.verify_audit_chain()
         queue_failed = sum(1 for row in store.queue_entries() if row["status"] == "failed")
-        ready = database_ok and store.schema_version() == 1 and audit["valid"]
+        ready = database_ok and store.schema_version() == STORE_SCHEMA_VERSION and audit["valid"]
         payload = {
             "status": "ready" if ready else "not-ready",
             "database": database_ok,
@@ -222,6 +222,22 @@ def create_app(
     def queue() -> dict[str, Any]:
         return {"results": store.queue_entries()}
 
+    @app.get("/emergency-stop", dependencies=[Depends(require_operator)])
+    def emergency_stop_state() -> dict[str, Any]:
+        return {"engaged": store.get_node_state(EMERGENCY_STOP_KEY) == "engaged"}
+
+    @app.post("/emergency-stop/engage", dependencies=[Depends(require_operator)])
+    def emergency_stop_engage() -> dict[str, Any]:
+        store.set_node_state(EMERGENCY_STOP_KEY, "engaged")
+        store.audit("operator-api", "emergency-stop-engaged", {"source": "operator-api"})
+        return {"engaged": True}
+
+    @app.post("/emergency-stop/release", dependencies=[Depends(require_operator)])
+    def emergency_stop_release() -> dict[str, Any]:
+        store.set_node_state(EMERGENCY_STOP_KEY, "released")
+        store.audit("operator-api", "emergency-stop-released", {"source": "operator-api"})
+        return {"engaged": False}
+
     @app.post("/control-step", dependencies=[Depends(require_operator)])
     def control_step(zones: list[ZoneMetrics], context: EnvironmentalContext | None = None) -> dict:
         """Run one guarded simulated control step; real playback adapters are not implicit."""
@@ -232,6 +248,7 @@ def create_app(
             context or EnvironmentalContext(),
             GuardedPlaybackOrchestrator(SimulatedPlaybackAdapter()),
             check_resources=False,
+            safety_interlock=lambda: store.get_node_state(EMERGENCY_STOP_KEY) == "engaged",
         )
         store.record_control_event(control_event_payload(result), None)
         store.audit(

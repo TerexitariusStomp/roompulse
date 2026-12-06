@@ -99,3 +99,14 @@ roompulse --config node.yaml aggregate-models --include-rejected
 ```
 
 Only validated model artifacts with trusted publisher signatures, sufficient accepted-validator quorum, no trusted revocation, and acceptable age are adopted. Rejection reasons can be inspected with `--include-rejected`.
+
+## Emergency-stop interlock
+
+RoomPulse now has a persistent software interlock shared by the operator API/dashboard and `control-daemon`:
+
+```bash
+roompulse --config node.yaml emergency-stop
+roompulse --config node.yaml release-emergency-stop
+```
+
+When engaged, guarded playback and lighting execution paths fail closed and subsequent control events record `emergency_stop: true`. This is a software control-plane interlock only: it does not remove power, silence already-playing media, blackout fixtures, or replace a venue-tested physical emergency stop, DJ/operator override, or lighting-safety procedure. Those physical controls must be commissioned independently.

@@ -40,6 +40,8 @@ def control_event_payload(result: dict[str, Any], reward: float | None = None) -
         "room_state": result.get("room_state", {}),
         "decision": result.get("decision", {}),
         "playback_result": result.get("playback_result", {}),
+        "lighting_result": result.get("lighting_result"),
+        "emergency_stop": bool(result.get("emergency_stop", False)),
         "resource": result.get("resource"),
         "reward": reward,
     }

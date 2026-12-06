@@ -14,6 +14,8 @@ from typing import Any
 
 from .artifacts import SignedArtifact, canonical_json
 
+STORE_SCHEMA_VERSION = 2
+
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -109,6 +111,11 @@ class NodeStore:
               prev_hash TEXT NOT NULL,
               entry_hash TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS node_state (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             """
         )
         try:
@@ -119,9 +126,9 @@ class NodeStore:
         except sqlite3.DatabaseError:
             self.fts_enabled = False
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            self.db.execute("PRAGMA user_version=1")
-        elif version != 1:
+        if version in {0, 1}:
+            self.db.execute(f"PRAGMA user_version={STORE_SCHEMA_VERSION}")
+        elif version != STORE_SCHEMA_VERSION:
             raise RuntimeError(f"unsupported RoomPulse store schema version: {version}")
         self.db.commit()
 
@@ -164,6 +171,25 @@ class NodeStore:
     def queue_counts(self) -> dict[str, int]:
         rows = self.db.execute("SELECT status, COUNT(*) AS count FROM publish_queue GROUP BY status").fetchall()
         return {str(row["status"]): int(row["count"]) for row in rows}
+
+
+    @synchronized
+    def set_node_state(self, key: str, value: str) -> None:
+        if not key or len(key) > 120 or len(value) > 1000:
+            raise ValueError("node state keys/values must be bounded")
+        with self.db:
+            self.db.execute(
+                """
+                INSERT INTO node_state(key,value,updated_at) VALUES (?,?,?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (key, value, utc_now()),
+            )
+
+    @synchronized
+    def get_node_state(self, key: str) -> str | None:
+        row = self.db.execute("SELECT value FROM node_state WHERE key=?", (key,)).fetchone()
+        return None if row is None else str(row["value"])
 
     @synchronized
     def ping(self) -> bool:

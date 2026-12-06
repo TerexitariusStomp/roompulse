@@ -152,6 +152,8 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--limit", type=int, default=20)
 
     sub.add_parser("queue")
+    sub.add_parser("emergency-stop")
+    sub.add_parser("release-emergency-stop")
     backup = sub.add_parser("backup-store")
     backup.add_argument("destination")
     control_daemon = sub.add_parser("control-daemon")
@@ -386,12 +388,24 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(store.search(args.query, args.limit), indent=2))
         elif args.command == "queue":
             print(json.dumps(store.queue_entries(), indent=2))
+        elif args.command == "emergency-stop":
+            from .control_loop import EMERGENCY_STOP_KEY
+
+            store.set_node_state(EMERGENCY_STOP_KEY, "engaged")
+            store.audit("operator-cli", "emergency-stop-engaged", {"source": "operator-cli"})
+            print(json.dumps({"engaged": True}, indent=2))
+        elif args.command == "release-emergency-stop":
+            from .control_loop import EMERGENCY_STOP_KEY
+
+            store.set_node_state(EMERGENCY_STOP_KEY, "released")
+            store.audit("operator-cli", "emergency-stop-released", {"source": "operator-cli"})
+            print(json.dumps({"engaged": False}, indent=2))
         elif args.command == "backup-store":
             print(str(store.backup_to(args.destination)))
         elif args.command == "control-daemon":
             import math
 
-            from .control_loop import run_control_step
+            from .control_loop import EMERGENCY_STOP_KEY, run_control_step
             from .fusion import read_fused_zone_metrics
             from .inputs import StaticJSONMetricsSource
             from .io_utils import read_json_bounded
@@ -485,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
                         orchestrator,
                         lighting_adapter=lighting_adapter,
                         check_resources=True,
+                        safety_interlock=lambda: store.get_node_state(EMERGENCY_STOP_KEY) == "engaged",
                     )
                     event_payload = control_event_payload(result)
                     if source_errors:
@@ -495,6 +510,7 @@ def main(argv: list[str] | None = None) -> int:
                         "status": "completed",
                         "zones": len(zones),
                         "action": result["decision"]["action"],
+                        "emergency_stop": result["emergency_stop"],
                         "playback_adapter": result["playback_result"]["adapter"],
                         "playback_applied": result["playback_result"]["applied"],
                         "lighting_applied": None if result["lighting_result"] is None else result["lighting_result"]["applied"],

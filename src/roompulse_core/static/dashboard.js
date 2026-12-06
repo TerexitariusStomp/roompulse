@@ -4,6 +4,7 @@
       queue: [],
       summary: null,
       audit: null,
+      emergency: null,
     };
 
     const percent = value => `${Math.round((value || 0) * 100)}%`;
@@ -52,6 +53,22 @@
       return `<div class="meter"><label>${label}</label><div class="track"><div class="fill ${tone}" style="width:${percent(value)}"></div></div><output>${percent(value)}</output></div>`;
     }
 
+
+    function renderEmergency() {
+      const label = document.getElementById("emergency-label");
+      const note = document.getElementById("emergency-note");
+      const button = document.getElementById("emergency-toggle");
+      const control = document.getElementById("emergency-control");
+      const engaged = state.emergency?.engaged === true;
+      control.classList.toggle("engaged", engaged);
+      label.textContent = engaged ? "Emergency stop engaged" : "Emergency stop released";
+      note.textContent = engaged
+        ? "Playback and lighting control paths fail closed until an operator releases the interlock."
+        : "Engage immediately to block guarded playback and lighting execution on this node.";
+      button.textContent = engaged ? "Release emergency stop" : "Engage emergency stop";
+      button.classList.toggle("release", engaged);
+    }
+
     function renderRoom() {
       const target = document.getElementById("room-content");
       const latest = latestRoomState();
@@ -91,7 +108,7 @@
         try { event = JSON.parse(row.event_json); } catch { event = row.event_json || {}; }
         const decision = event.decision || {};
         const playback = event.playback_result || {};
-        const execution = playback.adapter === "simulated-playback" && playback.applied ? "simulated" : playback.applied ? "applied" : "guarded";
+        const execution = playback.adapter?.includes("simulated") && playback.applied ? "simulated" : playback.applied ? "applied" : "guarded";
         return `<li>
           <div class="row"><span>${esc(decision.action || "control event")}</span><span class="${playback.applied ? "status-ok" : "status-warning"}">${execution}</span></div>
           <div class="meta">event ${esc(row.id)} · reward ${esc(row.reward ?? "pending")} · ${esc(decision.transition_timing || "no timing")}</div>
@@ -158,23 +175,26 @@
       renderEvents();
       renderCatalog();
       renderAudit();
+      renderEmergency();
       renderStoredDecision();
     }
 
     async function refresh() {
       clearError();
       try {
-        const [events, catalog, queue, audit, health] = await Promise.all([
+        const [events, catalog, queue, audit, health, emergency] = await Promise.all([
           fetchJSON("/control-events?limit=12"),
           fetchJSON("/catalog?limit=12"),
           fetchJSON("/queue"),
           fetchJSON("/audit/verify"),
           fetchJSON("/health"),
+          fetchJSON("/emergency-stop"),
         ]);
         state.events = events.results || [];
         state.catalog = catalog.results || [];
         state.queue = queue.results || [];
         state.audit = audit;
+        state.emergency = emergency;
         document.getElementById("serverless-status").textContent = health.strict_serverless ? "strict-serverless local node" : "network posture needs review";
         renderAll();
       } catch (error) {
@@ -206,6 +226,25 @@
       }
     }
 
+
+    async function toggleEmergencyStop() {
+      const button = document.getElementById("emergency-toggle");
+      const releasing = state.emergency?.engaged === true;
+      if (releasing && !window.confirm("Release the emergency stop and allow guarded control paths again?")) return;
+      button.disabled = true;
+      clearError();
+      try {
+        state.emergency = await fetchJSON(releasing ? "/emergency-stop/release" : "/emergency-stop/engage", {method: "POST"});
+        renderEmergency();
+        await refresh();
+      } catch (error) {
+        showError(`The emergency-stop interlock could not be changed. ${error.message}`);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
     document.getElementById("run-step").addEventListener("click", runStep);
+    document.getElementById("emergency-toggle").addEventListener("click", toggleEmergencyStop);
     refresh();
     window.setInterval(refresh, 10000);
