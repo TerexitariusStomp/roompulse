@@ -60,7 +60,7 @@ class LibtorrentSeedDaemon:
     connectivity limitations honestly.
     """
 
-    def __init__(self, listen_port: int = 0, dht_nodes: list[tuple[str, int]] | None = None) -> None:
+    def __init__(self, listen_port: int = 0, dht_nodes: list[tuple[str, int]] | None = None, upload_rate_limit: int = 256000, download_rate_limit: int = 512000, peer_cache_path: str | Path | None = None) -> None:
         backend = LibtorrentBackend()
         self.lt = backend.lt
         self.session = self.lt.session(
@@ -71,11 +71,18 @@ class LibtorrentSeedDaemon:
                 "enable_upnp": False,
                 "enable_natpmp": False,
                 "alert_mask": self.lt.alert.category_t.error_notification,
+                "upload_rate_limit": upload_rate_limit,
+                "download_rate_limit": download_rate_limit,
             }
         )
         for host, port in dht_nodes or []:
             self.session.add_dht_node((host, port))
         self.handles = []
+        self.peer_cache_path = Path(peer_cache_path) if peer_cache_path else None
+        self.known_peers: list[tuple[str, int]] = []
+        if self.peer_cache_path and self.peer_cache_path.exists():
+            import json
+            self.known_peers = [tuple(x) for x in json.loads(self.peer_cache_path.read_text())]
 
     def seed_bundle(self, bundle_dir: str | Path, torrent_path: str | Path) -> object:
         torrent = LibtorrentBackend().create_torrent_file(bundle_dir, torrent_path)
@@ -102,7 +109,21 @@ class LibtorrentSeedDaemon:
             )
         return result
 
+    def add_peer(self, host: str, port: int) -> None:
+        peer = (host, int(port))
+        if peer not in self.known_peers:
+            self.known_peers.append(peer)
+        for handle in self.handles:
+            handle.connect_peer(peer)
+
+    def save_peer_cache(self) -> None:
+        if self.peer_cache_path:
+            import json
+            self.peer_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self.peer_cache_path.write_text(json.dumps(self.known_peers))
+
     def stop(self) -> None:
+        self.save_peer_cache()
         del self.session
 
 

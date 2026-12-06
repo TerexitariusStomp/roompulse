@@ -517,3 +517,18 @@ def test_validation_and_rollback_artifact_helpers():
     assert target.artifact_id in att.content.provenance.source_artifact_ids
     assert rb.content.artifact_type == "revocation"
     assert rb.content.payload["revoked_artifact_id"] == target.artifact_id
+
+
+def test_safetensors_roundtrip():
+    pytest.importorskip("safetensors")
+    from roompulse_core.model_payloads import decode_safetensors_tensors, encode_safetensors_tensors
+    encoded = encode_safetensors_tensors({"w": [0.1, 0.2]})
+    assert decode_safetensors_tensors(encoded)["w"] == pytest.approx([0.1, 0.2])
+
+
+def test_virtualdj_mapping_requires_explicit_commands():
+    from roompulse_core.playback_mapping import MappedVirtualDJAdapter, VirtualDJMappingConfig
+    from roompulse_core.policy import PolicyAction, PolicyDecision
+    adapter = MappedVirtualDJAdapter(VirtualDJMappingConfig())
+    decision = PolicyDecision(action=PolicyAction.MAINTAIN, intensity_delta=0, suppress_intensification=False, requires_human_confirmation=False, transition_timing="next", rationale="test", confidence=1)
+    assert adapter.apply_intent(decision).applied is False
