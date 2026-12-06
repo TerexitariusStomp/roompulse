@@ -367,3 +367,118 @@ def test_oversized_ingest_rejected(tmp_path):
     with pytest.raises(ValueError, match="1 MiB"):
         ingest_artifact_bytes(b"x" * (1_048_577), store, set())
     store.close()
+
+
+def test_opencv_motion_analyzer_detects_synthetic_motion():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from roompulse_core.perception import OpticalMotionAnalyzer, RectZone
+
+    analyzer = OpticalMotionAnalyzer()
+    zone = RectZone(zone_id="floor", x=0.0, y=0.0, width=1.0, height=1.0)
+    frame1 = np.zeros((80, 80, 3), dtype=np.uint8)
+    frame2 = frame1.copy()
+    frame2[20:40, 20:40] = 255
+    assert analyzer.process_frame(frame1, [zone], at=1.0) == []
+    readings = analyzer.process_frame(frame2, [zone], at=1.1)
+    assert readings[0].motion_energy > 0
+    assert readings[0].active_ratio > 0
+    metrics = analyzer.to_zone_metrics(readings, [zone], bpm=120)
+    assert metrics[0].camera_confidence < 0.5
+
+
+def test_operator_api_health_and_catalog(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    secret, _ = generate_keypair()
+    store = NodeStore(tmp_path / "api.sqlite3")
+    artifact = make_artifact(secret)
+    publish_local_artifact(artifact, store)
+    client = TestClient(create_app(store))
+    assert client.get("/health").json()["strict_serverless"] is True
+    results = client.get("/catalog").json()["results"]
+    assert results[0]["artifact_id"] == artifact.artifact_id
+    assert client.get("/queue").json()["results"][0]["artifact_id"] == artifact.artifact_id
+    store.close()
+
+
+def test_libtorrent_torrent_creation_and_seed_daemon_status(tmp_path):
+    pytest.importorskip("libtorrent")
+    from roompulse_core.torrenting import LibtorrentBackend, LibtorrentSeedDaemon
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "artifact.json").write_text("{}")
+    torrent = LibtorrentBackend().create_torrent_file(bundle, tmp_path / "bundle.torrent")
+    assert torrent.exists() and torrent.stat().st_size > 0
+    daemon = LibtorrentSeedDaemon(listen_port=0)
+    try:
+        daemon.seed_bundle(bundle, torrent)
+        status = daemon.status()
+        assert status[0]["name"] == "bundle"
+    finally:
+        daemon.stop()
+
+
+def test_direct_trackerless_torrent_transfer_between_local_sessions(tmp_path):
+    pytest.importorskip("libtorrent")
+    from roompulse_core.torrenting import LibtorrentBackend, download_torrent_direct
+
+    bundle = tmp_path / "src" / "bundle"
+    bundle.mkdir(parents=True)
+    (bundle / "artifact.json").write_text('{"ok":true}')
+    torrent = LibtorrentBackend().create_torrent_file(bundle, tmp_path / "bundle.torrent")
+
+    import libtorrent as lt
+    seed_session = lt.session({"listen_interfaces":"127.0.0.1:41011","enable_dht":False,"enable_lsd":False,"enable_upnp":False,"enable_natpmp":False})
+    params = lt.add_torrent_params()
+    params.ti = lt.torrent_info(str(torrent))
+    params.save_path = str(bundle.parent)
+    params.flags |= lt.torrent_flags.seed_mode
+    seed_session.add_torrent(params)
+
+    dest = tmp_path / "download"
+    dest.mkdir()
+    download_torrent_direct(torrent, dest, peer=("127.0.0.1", 41011), listen_port=41012, timeout=5)
+    assert (dest / "bundle" / "artifact.json").read_text() == '{"ok":true}'
+    del seed_session
+
+
+def test_operator_api_control_step_is_simulated_and_recorded(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    store = NodeStore(tmp_path / "api-control.sqlite3")
+    client = TestClient(create_app(store))
+    payload = {
+        "zones": [{
+            "zone_id":"floor","role":"dancefloor","occupancy":20,"active_ratio":0.55,
+            "motion_energy":0.6,"beat_alignment":0.65,"phase_coherence":0.55,
+            "density":0.2,"turbulence":0.1,"camera_confidence":0.9
+        }],
+        "context":{"track_section":"buildup"},
+    }
+    response = client.post("/control-step", json=payload)
+    assert response.status_code == 200
+    assert response.json()["playback_result"]["adapter"] == "simulated-playback"
+    assert client.get("/control-events").json()["results"]
+    store.close()
+
+
+def test_catalog_snapshot_contains_public_metadata_only(tmp_path):
+    from roompulse_core.catalog import create_catalog_snapshot
+
+    secret, _ = generate_keypair()
+    store = NodeStore(tmp_path / "catalog.sqlite3")
+    artifact = make_artifact(secret)
+    publish_local_artifact(artifact, store)
+    snapshot = create_catalog_snapshot(store, secret)
+    entries = snapshot.content.payload["entries"]
+    assert any(row["artifact_id"] == artifact.artifact_id for row in entries)
+    assert "payload" not in entries[0]
+    store.close()

@@ -4,7 +4,7 @@
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e '.[dev,mcp]'
+uv pip install --python .venv/bin/python -e '.[dev,mcp,perception,mqtt,api,torrent]'
 .venv/bin/pytest -q
 .venv/bin/ruff check src tests scripts
 .venv/bin/python scripts/license_audit.py

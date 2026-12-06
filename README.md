@@ -22,12 +22,12 @@ The current implementation is an early vertical slice of the decentralized contr
 
 ## Explicitly not implemented yet
 
-- real camera/RTSP/ONVIF/Frigate/ModelPipe ingestion;
+- full ONVIF/Frigate/ModelPipe production ingestion (basic RTSP/OpenCV motion input exists);
 - Wi-Fi sensing;
-- production BitTorrent v2 seeding daemon and DHT catalog-head exchange;
+- production persistent BitTorrent seeding daemon, BEP44 catalog heads, peer-cache recovery, and bandwidth governance;
 - production federated validation, secure aggregation, rollback, and trust policy;
 - real VirtualDJ/Mixxx semantic music-control mappings;
-- operator dashboard;
+- full operator dashboard UI (a minimal local API exists);
 - lighting, POS, sound-level, and environmental integrations;
 - causal/experiment validation and venue calibration workflows.
 
@@ -37,7 +37,7 @@ Do not connect this prototype to a live crowd or playback system without further
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e '.[dev,mcp]'
+uv pip install --python .venv/bin/python -e '.[dev,mcp,perception,mqtt,api,torrent]'
 uv lock
 uv run pytest
 uv run ruff check src tests scripts

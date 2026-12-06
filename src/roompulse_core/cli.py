@@ -75,6 +75,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("queue")
     sub.add_parser("audit")
     sub.add_parser("serve-mcp")
+    api = sub.add_parser("serve-api")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8787)
+    video = sub.add_parser("analyze-video")
+    video.add_argument("url")
+    video.add_argument("zones_json")
+    video.add_argument("--bpm", type=float)
     return parser
 
 
@@ -131,6 +138,19 @@ def main(argv: list[str] | None = None) -> int:
             from .mcp_server import serve_stdio
 
             serve_stdio(RoomPulseAgentService(store, default_scope=args.agent_scope))
+        elif args.command == "serve-api":
+            import uvicorn
+
+            from .api import create_app
+
+            uvicorn.run(create_app(store), host=args.host, port=args.port, log_level="warning")
+        elif args.command == "analyze-video":
+            from .perception import RectZone, RTSPMotionSource
+
+            zones_raw = json.loads(Path(args.zones_json).read_text())
+            zones = [RectZone.model_validate(item) for item in zones_raw]
+            metrics = RTSPMotionSource(args.url, zones).read_once(args.bpm)
+            print(json.dumps([item.model_dump(mode="json") for item in metrics], indent=2))
         return 0
     except Exception as exc:  # noqa: BLE001 - CLI converts failures into exit status
         print(f"error: {exc}", file=sys.stderr)
