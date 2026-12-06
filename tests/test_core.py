@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -1330,3 +1331,60 @@ def test_frigate_aggregator_caps_track_memory_and_rejects_oversized_ids():
     assert len(aggregator.tracks) <= 2
     aggregator.process_event({"type":"update","after":{"label":"person","id":"x"*200,"current_zones":["floor"],"score":.8}}, at=200)
     assert len(aggregator.tracks) <= 2
+
+
+def test_dashboard_assets_are_external_and_csp_disallows_inline(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    store = NodeStore(tmp_path / "assets.sqlite3")
+    client = TestClient(create_app(store))
+    page = client.get("/")
+    assert '<script src="/static/dashboard.js" defer></script>' in page.text
+    assert '<style>' not in page.text
+    assert client.get("/static/dashboard.css").status_code == 200
+    assert client.get("/static/dashboard.js").status_code == 200
+    csp = page.headers["content-security-policy"]
+    assert "unsafe-inline" not in csp
+    store.close()
+
+
+def test_cli_loopback_api_requires_token_or_explicit_insecure_opt_in(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    assert main(["--store", str(tmp_path / "catalog.sqlite3"), "serve-api"]) == 2
+    assert "loopback API requires an operator token" in capsys.readouterr().err
+
+
+def test_sbom_generation_contains_sorted_pypi_components(tmp_path):
+    import subprocess
+    import sys
+
+    output = tmp_path / "sbom.json"
+    result = subprocess.run(
+        [sys.executable, "scripts/sbom.py", str(output)],
+        cwd=Path(__file__).parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    sbom = json.loads(output.read_text())
+    assert sbom["bomFormat"] == "CycloneDX"
+    names = [component["name"].lower() for component in sbom["components"]]
+    assert names == sorted(names)
+    assert any(component["name"] == "roompulse-core" for component in sbom["components"])
+
+
+def test_cli_generate_operator_token_file_is_private(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    token_path = tmp_path / "operator-token"
+    assert main(["generate-operator-token", "--out", str(token_path)]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert "operator_token" not in output
+    token = token_path.read_text().strip()
+    assert len(token) >= 32
+    assert token_path.stat().st_mode & 0o777 == 0o600

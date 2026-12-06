@@ -50,7 +50,7 @@ def create_app(
 ):
     try:
         from fastapi import Depends, FastAPI, HTTPException, Request
-        from fastapi.responses import HTMLResponse, JSONResponse
+        from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
     except ImportError as exc:
         raise RuntimeError("install roompulse-core[api] for the operator API") from exc
 
@@ -89,7 +89,7 @@ def create_app(
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
             "connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         )
         return response
@@ -118,6 +118,16 @@ def create_app(
     def dashboard():
         html = resources.files("roompulse_core.static").joinpath("dashboard.html").read_text()
         return HTMLResponse(html)
+
+    @app.get("/static/dashboard.css", include_in_schema=False)
+    def dashboard_css():
+        css = resources.files("roompulse_core.static").joinpath("dashboard.css").read_text()
+        return PlainTextResponse(css, media_type="text/css")
+
+    @app.get("/static/dashboard.js", include_in_schema=False)
+    def dashboard_js():
+        js = resources.files("roompulse_core.static").joinpath("dashboard.js").read_text()
+        return PlainTextResponse(js, media_type="text/javascript")
 
     service = RoomPulseAgentService(store)
 

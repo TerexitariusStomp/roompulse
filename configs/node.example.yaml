@@ -18,6 +18,9 @@ api:
   port: 8787
   # Store a long random token in a root/user-only file when exposing beyond loopback.
   # operator_token_file: ./operator-token
+  allow_unauthenticated_loopback: false
+  # tls_certfile: ./operator-cert.pem
+  # tls_keyfile: ./operator-key.pem
   max_body_bytes: 65536
 network:
   dht_nodes: []

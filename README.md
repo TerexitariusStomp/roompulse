@@ -47,13 +47,21 @@ The repository now contains tested implementations for the full prototype roadma
 
 ## Operator dashboard
 
-Start the local API/dashboard with an existing or new catalog store:
+For local development with explicit unauthenticated loopback access:
 
 ```bash
-uv run roompulse serve-api --host 127.0.0.1 --port 8787
+uv run roompulse serve-api --allow-unauthenticated-loopback --host 127.0.0.1 --port 8787
 ```
 
-Open `http://127.0.0.1:8787/`. The dashboard is local-first and dependency-free. It displays aggregate state only; the control button runs the simulated guarded playback adapter and does not execute real playback or lighting.
+For a hardened local/pilot deployment, generate an owner-only token file and configure or pass it to the API:
+
+```bash
+uv run roompulse generate-operator-token --out ./operator-token
+chmod 600 ./operator-token
+uv run roompulse serve-api --operator-token-file ./operator-token
+```
+
+Open `http://127.0.0.1:8787/`. The dashboard prompts for the bearer token when required. Non-loopback API binding requires both bearer authentication and TLS certificate/key files. The dashboard is local-first and dependency-free; it displays aggregate state only, and the control button runs the simulated guarded playback adapter rather than real playback or lighting.
 
 Design and product context are recorded in `DESIGN.md`, `.impeccable/design.json`, and `PRODUCT.md`.
 
@@ -62,11 +70,13 @@ Design and product context are recorded in `DESIGN.md`, `.impeccable/design.json
 ### Keys, artifacts, replication, and catalog
 
 ```bash
-uv run roompulse keygen
-uv run roompulse publish-sample --secret <secret-key>
+uv run roompulse keygen --secret-out ./publisher-secret.key
+uv run roompulse generate-operator-token --out ./operator-token
+uv run roompulse publish-sample --secret-file ./publisher-secret.key
 uv run roompulse search aggregate
 uv run roompulse queue
 uv run roompulse audit
+uv run roompulse process-queue ./published-bundles
 uv run roompulse export <artifact-id> ./bundles
 uv run roompulse import-bundle ./bundles/<bundle> \
   --trusted-key <publisher-public-key> \
@@ -153,7 +163,7 @@ uv run python scripts/license_audit.py
 uv run python scripts/first_party_ratio.py
 uv run python scripts/offline_demo.py
 uv run python scripts/control_demo.py
-uv build --wheel
+uv run python scripts/release_check.py
 ```
 
 ## Safety and privacy posture
@@ -162,7 +172,7 @@ Publish only public-anonymized signed artifacts. Raw media, identity-bearing fie
 
 AI agents are untrusted proposal/validation helpers. They can inspect public artifacts and submit signed proposals only when explicitly scoped; they cannot bypass publication, privacy, safety, revocation, resource, or human-confirmation gates.
 
-Playback and lighting mappings are dry-run by default. Before any real execution, an operator must explicitly configure and validate venue-specific semantic mappings, transition timing, intensity bounds, emergency-stop behavior, and human override procedures.
+The API uses strict typed configuration, optional bearer authentication, TLS requirements for non-loopback binding, security headers, external dashboard assets, body-size limits, rate limits, and fail-closed local error handling. Playback and lighting mappings are dry-run by default. Before any real execution, an operator must explicitly configure and validate venue-specific semantic mappings, transition timing, intensity bounds, emergency-stop behavior, and human override procedures.
 
 ## Remaining production hardening
 
@@ -174,4 +184,4 @@ The roadmap implementation is complete at the prototype-boundary level, but thes
 - large-scale NAT/DHT connectivity measurement and deployment-specific peer bootstrap operations;
 - independent privacy, security, accessibility, music-licensing, and local legal review;
 - longitudinal venue calibration and causal evaluation with sufficient aggregate sample sizes;
-- release engineering, SBOM generation, dependency pinning review, and operational runbooks.
+- independent release-engineering review beyond the included SBOM/release gate, dependency vulnerability review, and site-specific operational runbooks.

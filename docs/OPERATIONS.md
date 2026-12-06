@@ -9,12 +9,12 @@ This runbook is for local prototype operation. It is not a production commission
 3. Start the local dashboard:
 
    ```bash
-   uv run roompulse serve-api --host 127.0.0.1 --port 8787
+   uv run roompulse serve-api --allow-unauthenticated-loopback --host 127.0.0.1 --port 8787
    ```
 
 4. Open `http://127.0.0.1:8787/` and confirm the audit chain reports `Chain verified`.
 
-The dashboard control button is simulation-only. Real playback and lighting adapters remain dry-run unless explicitly configured in code/deployment policy.
+The dashboard control button is simulation-only. For production pilots, use `generate-operator-token --out` and `--operator-token-file`; non-loopback binding also requires TLS certificate/key files. Real playback and lighting adapters remain dry-run unless explicitly configured in code/deployment policy.
 
 ## Artifact replication
 

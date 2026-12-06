@@ -1,0 +1,51 @@
+# Production readiness checklist
+
+RoomPulse can be hardened for careful venue pilots, but production use remains operator-controlled and venue-specific. This checklist is the minimum before connecting real sensing, playback, lighting, POS, or crowd-impacting automation.
+
+## Build and supply chain
+
+- [ ] Run `uv pip install --python .venv/bin/python -e '.[dev,mcp,perception,mqtt,api,torrent]'` in a controlled environment.
+- [ ] Run `scripts/release_check.py`; all tests, lint, license gates, offline demos, SBOM generation, and wheel asset verification must pass.
+- [ ] Review `dist/roompulse-sbom.json` and dependency versions against the venue's vulnerability-management process.
+- [ ] Pin deployment artifacts and keep installation media/read-only code separate from writable node state.
+
+## Node configuration
+
+- [ ] Copy `configs/node.example.yaml` and fill in real trust keys, DHT nodes, API settings, and resource budgets.
+- [ ] Keep `strict_serverless: true` and `publication_default: public-anonymized-only` unchanged.
+- [ ] Use separate accepted signer, validator, and revoker keys. Do not make all publishers revokers.
+- [ ] Put signing secrets and operator tokens in owner-only `0600` files. Prefer `--secret-file` over shell arguments.
+
+## Operator API
+
+- [ ] Use an operator bearer token even on loopback unless unauthenticated loopback is explicitly accepted for local development.
+- [ ] For any non-loopback binding, use bearer authentication and TLS certificate/key files. Terminating TLS in a hardened local reverse proxy is acceptable if the upstream remains loopback-only.
+- [ ] Confirm security headers, external dashboard assets, request-size limits, and rate limits remain enabled.
+- [ ] Use the systemd hardening template in `deploy/roompulse-api.service` as a starting point and review it locally.
+
+## Privacy and sensing
+
+- [ ] Test every camera/NVR/analytics adapter with venue-realistic fixtures before live use.
+- [ ] Verify no raw frames, clips, snapshots, face data, embeddings, track IDs, persistent device IDs, exact timestamps, precise location, floor plans, customer data, payment data, or raw audio enter artifacts.
+- [ ] Calibrate occupancy and confidence per zone with enough manual aggregate samples.
+- [ ] Treat Wi-Fi sensing confidence as lower than camera confidence unless independently validated.
+
+## Control authority and safety
+
+- [ ] Keep playback and lighting mappings dry-run until venue-specific commands, OSC addresses, transition timings, intensity bounds, and deny/allow rules are validated.
+- [ ] Test operator override, network failure, adapter failure, host-resource saturation, and emergency-stop behavior.
+- [ ] Confirm critical resource mode blocks both playback and lighting execution.
+- [ ] Keep AI agents in proposal/validation scopes only.
+
+## Distribution and evidence
+
+- [ ] Process publication queues with `process-queue`; inspect failed queue entries before retrying.
+- [ ] Verify bundle hashes on receiving nodes and audit-chain integrity after imports.
+- [ ] Use explicit DHT/bootstrap nodes. Measure connectivity realistically; do not assume Internet DHT availability in isolated venue networks.
+- [ ] Treat experiment summaries as evidence, not proof of causality. Do not publish local unit keys or raw observations.
+
+## Legal and venue readiness
+
+- [ ] Complete privacy, consent/signage, labor, accessibility, lighting-safety, music-licensing, security, and local legal review.
+- [ ] Run a limited pilot with human override before any broader deployment.
+- [ ] Document rollback and incident-response ownership before live operation.

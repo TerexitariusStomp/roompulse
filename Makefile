@@ -10,3 +10,6 @@ schema:
 	.venv/bin/python scripts/export_schemas.py
 demo:
 	.venv/bin/python scripts/offline_demo.py
+
+release:
+	.venv/bin/python scripts/release_check.py

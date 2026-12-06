@@ -61,6 +61,9 @@ class APIConfig(BaseModel):
     host: str = "127.0.0.1"
     port: int = Field(default=8787, ge=1, le=65535)
     operator_token_file: Path | None = None
+    allow_unauthenticated_loopback: bool = False
+    tls_certfile: Path | None = None
+    tls_keyfile: Path | None = None
     max_body_bytes: int = Field(default=65536, ge=1024, le=1024 * 1024)
 
 
@@ -113,6 +116,8 @@ def load_node_config(path: str | Path | None = None) -> NodeConfig:
     base = config_path.resolve().parent
     config.data_dir = _resolve_path(config.data_dir, base) or config.data_dir
     config.api.operator_token_file = _resolve_path(config.api.operator_token_file, base)
+    config.api.tls_certfile = _resolve_path(config.api.tls_certfile, base)
+    config.api.tls_keyfile = _resolve_path(config.api.tls_keyfile, base)
     return config
 
 

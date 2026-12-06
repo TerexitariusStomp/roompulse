@@ -7,6 +7,7 @@ import base64
 import ipaddress
 import json
 import os
+import secrets
 import sys
 import time
 from datetime import UTC, datetime
@@ -81,6 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     keygen = sub.add_parser("keygen")
     keygen.add_argument("--secret-out", help="write secret key to a new 0600 file instead of printing it")
+    operator_key = sub.add_parser("generate-operator-token")
+    operator_key.add_argument("--out", help="write token to a new 0600 file instead of printing it")
 
     fuse = sub.add_parser("fuse-metrics")
     fuse.add_argument("metrics_json")
@@ -152,6 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--host")
     api.add_argument("--port", type=int)
     api.add_argument("--operator-token-file")
+    api.add_argument("--allow-unauthenticated-loopback", action="store_true")
+    api.add_argument("--tls-certfile")
+    api.add_argument("--tls-keyfile")
     video = sub.add_parser("analyze-video")
     video.add_argument("url")
     video.add_argument("zones_json")
@@ -177,6 +183,19 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"secret_key_file": args.secret_out, "public_key_b64": public}, indent=2))
         else:
             print(json.dumps({"secret_key_b64": secret, "public_key_b64": public}, indent=2))
+        return 0
+
+    if args.command == "generate-operator-token":
+        token = secrets.token_urlsafe(32)
+        if args.out:
+            try:
+                _write_secret_key(args.out, token)
+            except FileExistsError:
+                print(f"error: operator token file already exists: {args.out}", file=sys.stderr)
+                return 2
+            print(json.dumps({"operator_token_file": args.out}, indent=2))
+        else:
+            print(json.dumps({"operator_token": token}, indent=2))
         return 0
 
     if args.command == "fuse-metrics":
@@ -318,13 +337,25 @@ def main(argv: list[str] | None = None) -> int:
             host = args.host or config.api.host
             port = args.port or config.api.port
             token = read_operator_token(args.operator_token_file or config.api.operator_token_file)
-            if not _loopback_host(host) and token is None:
+            loopback = _loopback_host(host)
+            allow_insecure_loopback = args.allow_unauthenticated_loopback or config.api.allow_unauthenticated_loopback
+            if token is None and not loopback:
                 raise ValueError("non-loopback API binding requires an operator token file or ROOMPULSE_OPERATOR_TOKEN")
+            if token is None and loopback and not allow_insecure_loopback:
+                raise ValueError("loopback API requires an operator token unless --allow-unauthenticated-loopback is explicit")
+            certfile = args.tls_certfile or (str(config.api.tls_certfile) if config.api.tls_certfile else None)
+            keyfile = args.tls_keyfile or (str(config.api.tls_keyfile) if config.api.tls_keyfile else None)
+            if bool(certfile) != bool(keyfile):
+                raise ValueError("TLS requires both certificate and key files")
+            if not loopback and not certfile:
+                raise ValueError("non-loopback API binding requires TLS certificate and key files")
             uvicorn.run(
                 create_app(store, operator_token=token, max_body_bytes=config.api.max_body_bytes),
                 host=host,
                 port=port,
                 log_level="warning",
+                ssl_certfile=certfile,
+                ssl_keyfile=keyfile,
             )
         elif args.command == "analyze-video":
             from .perception import RectZone, RTSPMotionSource
