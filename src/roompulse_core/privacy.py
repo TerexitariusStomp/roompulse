@@ -69,13 +69,20 @@ EXECUTABLE_MIME_PARTS = ("application/x-executable", "application/x-dosexec", "a
 
 
 def _walk(value: Any, path: str = "$"):
-    yield path, value
-    if isinstance(value, dict):
-        for key, child in value.items():
-            yield from _walk(child, f"{path}.{key}")
-    elif isinstance(value, (list, tuple)):
-        for index, child in enumerate(value):
-            yield from _walk(child, f"{path}[{index}]")
+    stack = [(path, value)]
+    while stack:
+        current_path, item = stack.pop()
+        yield current_path, item
+        if isinstance(item, dict):
+            for key, child in reversed(list(item.items())):
+                child_path = f"{current_path}.{key}"
+                if len(child_path) <= 2048:
+                    stack.append((child_path, child))
+        elif isinstance(item, (list, tuple)):
+            for index, child in reversed(list(enumerate(item))):
+                child_path = f"{current_path}[{index}]"
+                if len(child_path) <= 2048:
+                    stack.append((child_path, child))
 
 
 def scan_value(value: Any) -> list[PrivacyViolation]:

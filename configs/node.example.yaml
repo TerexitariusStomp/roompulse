@@ -22,5 +22,7 @@ api:
   # tls_certfile: ./operator-cert.pem
   # tls_keyfile: ./operator-key.pem
   max_body_bytes: 65536
+  rate_limit_per_minute: 120
+  control_rate_limit_per_minute: 12
 network:
   dht_nodes: []

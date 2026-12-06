@@ -37,6 +37,36 @@ def catalog_head_target_id(public_key_b64: str, salt: str = DEFAULT_CATALOG_SALT
     return hashlib.sha1(public_key + salt.encode()).hexdigest()
 
 
+def validate_catalog_head_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    if payload.get("schema") != "roompulse.catalog-head.v1":
+        raise CatalogHeadError("unsupported catalog head schema")
+    artifact_id = payload.get("catalog_artifact_id")
+    if not isinstance(artifact_id, str) or not 32 <= len(artifact_id) <= 128:
+        raise CatalogHeadError("catalog artifact id is missing or invalid")
+    infohash = payload.get("catalog_torrent_infohash")
+    if infohash is not None and (
+        not isinstance(infohash, str)
+        or len(infohash) not in {40, 64}
+        or any(char not in "0123456789abcdefABCDEF" for char in infohash)
+    ):
+        raise CatalogHeadError("catalog torrent infohash must be hex sha1/sha256 text")
+    sequence = payload.get("sequence_hint")
+    if sequence is not None and (not isinstance(sequence, int) or sequence < 0 or sequence > 2**63 - 1):
+        raise CatalogHeadError("catalog sequence hint is outside the valid range")
+    try:
+        if len(base64.b64decode(artifact_id, validate=True)) != 32:
+            raise ValueError("invalid digest length")
+    except Exception as exc:
+        raise CatalogHeadError("catalog artifact id must be a base64 sha256 digest") from exc
+    encoded = canonical_json(payload)
+    if len(encoded) > MAX_BEP44_VALUE_BYTES:
+        raise CatalogHeadError("catalog head exceeds BEP44 small-value budget")
+    violations = scan_value(payload)
+    if violations:
+        raise CatalogHeadError(f"catalog head failed privacy scan: {violations[0].rule}")
+    return payload
+
+
 def build_catalog_head_payload(
     catalog_artifact_id: str,
     catalog_torrent_infohash: str | None = None,
@@ -53,13 +83,7 @@ def build_catalog_head_payload(
         payload["sequence_hint"] = int(sequence_hint)
     if peer_hints:
         payload["peer_hints"] = peer_hints[:8]
-    encoded = canonical_json(payload)
-    if len(encoded) > MAX_BEP44_VALUE_BYTES:
-        raise CatalogHeadError("catalog head exceeds BEP44 small-value budget")
-    violations = scan_value(payload)
-    if violations:
-        raise CatalogHeadError(f"catalog head failed privacy scan: {violations[0].rule}")
-    return payload
+    return validate_catalog_head_payload(payload)
 
 
 def _wire_bytes(value) -> bytes:
@@ -115,9 +139,11 @@ class DHTCatalogHeadClient:
                     item = item.to_string()
                 if isinstance(item, bytes):
                     import json
-                    return json.loads(item.decode())
+                    payload = json.loads(item.decode())
+                    return validate_catalog_head_payload(payload)
                 if isinstance(item, str):
                     import json
-                    return json.loads(item)
+                    payload = json.loads(item)
+                    return validate_catalog_head_payload(payload)
             time.sleep(0.05)
         return None

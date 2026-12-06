@@ -82,10 +82,16 @@ def ingest_artifact_bytes(
 def publish_local_artifact(
     artifact: SignedArtifact,
     store: NodeStore,
+    trusted_revokers: set[str] | None = None,
 ) -> IngestResult:
     validate_signed_artifact(artifact)
     if len(artifact.to_json_bytes()) > MAX_ARTIFACT_BYTES:
         raise ValueError("artifact exceeds 1 MiB prototype transport limit")
+    for revocation in store.artifacts_of_type("revocation"):
+        if revoked_target_id(revocation) == artifact.artifact_id and _authorized_revocation(
+            revocation, artifact, trusted_revokers or set()
+        ):
+            raise ValueError("revoked artifact must not be republished")
     store.upsert_artifact(artifact, "validated")
     store.enqueue_publication(artifact.artifact_id)
     store.audit(

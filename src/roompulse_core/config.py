@@ -65,6 +65,8 @@ class APIConfig(BaseModel):
     tls_certfile: Path | None = None
     tls_keyfile: Path | None = None
     max_body_bytes: int = Field(default=65536, ge=1024, le=1024 * 1024)
+    rate_limit_per_minute: int = Field(default=120, ge=1, le=10000)
+    control_rate_limit_per_minute: int = Field(default=12, ge=1, le=1000)
 
 
 class NetworkConfig(BaseModel):
@@ -133,6 +135,6 @@ def read_operator_token(token_file: str | Path | None = None) -> str | None:
             raise ValueError(f"operator token file must not be readable by group/others: {path}")
         return token
     token = os.environ.get("ROOMPULSE_OPERATOR_TOKEN")
-    if token is not None and not 16 <= len(token) <= 256:
-        raise ValueError("ROOMPULSE_OPERATOR_TOKEN must be 16..256 characters")
+    if token is not None and (not 16 <= len(token) <= 256 or any(char.isspace() for char in token)):
+        raise ValueError("ROOMPULSE_OPERATOR_TOKEN must be 16..256 non-whitespace characters")
     return token

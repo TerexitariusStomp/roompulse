@@ -31,9 +31,14 @@ class SlidingWindowRateLimiter:
         identity = (bucket, key)
         with self._lock:
             events = [at for at in self._events.get(identity, []) if now - at < window_seconds]
+            if not events and identity in self._events:
+                del self._events[identity]
             if len(events) >= limit:
                 self._events[identity] = events
                 return False
+            if identity not in self._events and len(self._events) >= 4096:
+                oldest = min(self._events, key=lambda item: self._events[item][-1] if self._events[item] else 0)
+                del self._events[oldest]
             events.append(now)
             self._events[identity] = events
             return True
@@ -139,6 +144,24 @@ def create_app(
             "operator_authentication": operator_token is not None,
             "schema_version": store.schema_version(),
         }
+
+    @app.get("/ready", dependencies=[Depends(require_operator)])
+    def ready() -> dict[str, Any]:
+        database_ok = store.ping()
+        audit = store.verify_audit_chain()
+        queue_failed = sum(1 for row in store.queue_entries() if row["status"] == "failed")
+        ready = database_ok and store.schema_version() == 1 and audit["valid"]
+        payload = {
+            "status": "ready" if ready else "not-ready",
+            "database": database_ok,
+            "schema_version": store.schema_version(),
+            "audit_valid": audit["valid"],
+            "audit_entries": audit["entry_count"],
+            "failed_publications": queue_failed,
+        }
+        if not ready:
+            raise HTTPException(status_code=503, detail=payload)
+        return payload
 
     @app.get("/catalog", dependencies=[Depends(require_operator)])
     def catalog(q: str = "", limit: int = 20) -> dict[str, Any]:

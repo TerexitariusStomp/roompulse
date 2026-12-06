@@ -283,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
                 },
                 args.license,
             )
-            result = publish_local_artifact(artifact, store)
+            result = publish_local_artifact(artifact, store, trusted_revokers=set(config.trust.trusted_revokers))
             print(json.dumps(result.__dict__, indent=2))
         elif args.command == "ingest":
             data = Path(args.artifact_file).read_bytes()
@@ -347,10 +347,18 @@ def main(argv: list[str] | None = None) -> int:
             keyfile = args.tls_keyfile or (str(config.api.tls_keyfile) if config.api.tls_keyfile else None)
             if bool(certfile) != bool(keyfile):
                 raise ValueError("TLS requires both certificate and key files")
+            if keyfile and Path(keyfile).stat().st_mode & 0o077:
+                raise ValueError("TLS private key file must not be readable by group/others")
             if not loopback and not certfile:
                 raise ValueError("non-loopback API binding requires TLS certificate and key files")
             uvicorn.run(
-                create_app(store, operator_token=token, max_body_bytes=config.api.max_body_bytes),
+                create_app(
+                    store,
+                    operator_token=token,
+                    max_body_bytes=config.api.max_body_bytes,
+                    rate_limit_per_minute=config.api.rate_limit_per_minute,
+                    control_rate_limit_per_minute=config.api.control_rate_limit_per_minute,
+                ),
                 host=host,
                 port=port,
                 log_level="warning",

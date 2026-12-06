@@ -749,10 +749,11 @@ def test_catalog_head_payload_target_and_privacy_budget():
     assert len(private_key) == 64
     assert len(public_key) == 32
     assert catalog_head_target_id(public) == catalog_head_target_id(public)
-    payload = build_catalog_head_payload("artifact", "abc123", 7)
+    artifact_id = make_artifact(secret).artifact_id
+    payload = build_catalog_head_payload(artifact_id, "a" * 40, 7)
     assert payload["schema"] == "roompulse.catalog-head.v1"
     with pytest.raises(CatalogHeadError):
-        build_catalog_head_payload("artifact", peer_hints=[{"endpoint":"192.168.1.20:6881"}])
+        build_catalog_head_payload(artifact_id, peer_hints=[{"endpoint":"192.168.1.20:6881"}])
 
 
 def test_catalog_head_publish_call_accepts_roompulse_ed25519_key():
@@ -762,7 +763,7 @@ def test_catalog_head_publish_call_accepts_roompulse_ed25519_key():
     secret, _ = generate_keypair()
     client = DHTCatalogHeadClient()
     try:
-        target = client.publish(secret, build_catalog_head_payload("artifact"))
+        target = client.publish(secret, build_catalog_head_payload(make_artifact(secret).artifact_id))
         assert len(target) == 40
     finally:
         del client.session
@@ -1052,7 +1053,9 @@ def test_cli_transform_and_catalog_head_workflows(tmp_path, capsys):
     calibration = json.loads(capsys.readouterr().out)
     assert calibration["summary"]["zones"]["floor"]["sample_count"] == 2
 
-    assert main(["catalog-head-payload", "artifact-id", "--sequence-hint", "3"]) == 0
+    secret, _public = generate_keypair()
+    valid_artifact_id = make_artifact(secret).artifact_id
+    assert main(["catalog-head-payload", valid_artifact_id, "--sequence-hint", "3"]) == 0
     head = json.loads(capsys.readouterr().out)
     assert head["schema"] == "roompulse.catalog-head.v1"
     assert head["sequence_hint"] == 3
@@ -1388,3 +1391,74 @@ def test_cli_generate_operator_token_file_is_private(tmp_path, capsys):
     token = token_path.read_text().strip()
     assert len(token) >= 32
     assert token_path.stat().st_mode & 0o777 == 0o600
+
+
+def test_readiness_endpoint_reports_schema_audit_and_queue_state(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    store = NodeStore(tmp_path / "ready.sqlite3")
+    client = TestClient(create_app(store))
+    ready = client.get("/ready")
+    assert ready.status_code == 200
+    assert ready.json()["status"] == "ready"
+    assert ready.json()["schema_version"] == 1
+    store.close()
+
+
+def test_privacy_scan_handles_deeply_nested_values_iteratively():
+    from roompulse_core.privacy import scan_value
+
+    value = {}
+    current = value
+    for index in range(1500):
+        current["child"] = {}
+        current = current["child"]
+    scan_value(value)
+
+
+def test_catalog_head_validation_rejects_invalid_and_oversized_payloads():
+    import base64
+
+    from roompulse_core.catalog_head import CatalogHeadError, validate_catalog_head_payload
+
+    valid_id = base64.b64encode(b"x" * 32).decode()
+    payload = validate_catalog_head_payload({"schema":"roompulse.catalog-head.v1","catalog_artifact_id":valid_id})
+    assert payload["schema"] == "roompulse.catalog-head.v1"
+    with pytest.raises(CatalogHeadError):
+        validate_catalog_head_payload({"schema":"other","catalog_artifact_id":valid_id})
+    with pytest.raises(CatalogHeadError):
+        validate_catalog_head_payload({"schema":"roompulse.catalog-head.v1","catalog_artifact_id":valid_id,"catalog_torrent_infohash":"not-hex"})
+    with pytest.raises(CatalogHeadError):
+        validate_catalog_head_payload({"schema":"roompulse.catalog-head.v1","catalog_artifact_id":"x"*2000})
+
+
+def test_revoked_artifact_cannot_be_republished_or_status_regressed(tmp_path):
+    from roompulse_core.rollback import create_rollback
+
+    secret, public = generate_keypair()
+    store = NodeStore(tmp_path / "terminal-revocation.sqlite3")
+    artifact = make_artifact(secret)
+    rollback = create_rollback(secret, artifact.artifact_id, None, "bad evidence")
+    ingest_artifact_bytes(rollback.to_json_bytes(), store, {public})
+    ingest_artifact_bytes(artifact.to_json_bytes(), store, {public})
+    assert store.artifact_status(artifact.artifact_id) == "revoked"
+    with pytest.raises(ValueError, match="must not be republished"):
+        publish_local_artifact(artifact, store)
+    with pytest.raises(ValueError, match="terminal"):
+        store.upsert_artifact(artifact, "validated")
+    store.close()
+
+
+def test_agent_proposal_cannot_overwrite_validated_catalog_status(tmp_path):
+    secret, public = generate_keypair()
+    store = NodeStore(tmp_path / "agent-status.sqlite3")
+    artifact = make_artifact(secret)
+    ingest_artifact_bytes(artifact.to_json_bytes(), store, {public})
+    service = RoomPulseAgentService(store)
+    with pytest.raises(ValueError, match="already exists"):
+        service.submit_artifact_proposal(artifact.to_json_bytes().decode(), "agent", scope="contributor")
+    assert store.artifact_status(artifact.artifact_id) == "validated"
+    store.close()

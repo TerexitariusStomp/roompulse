@@ -110,6 +110,9 @@ class RoomPulseAgentService:
         resolved = self._require(scope, "contributor")
         artifact = SignedArtifact.from_json_bytes(artifact_json.encode("utf-8"))
         validate_signed_artifact(artifact)
+        existing_status = self.store.artifact_status(artifact.artifact_id)
+        if existing_status is not None and existing_status != "agent-proposal":
+            raise ValueError(f"artifact already exists in catalog with status {existing_status!r}")
         self.store.upsert_artifact(artifact, "agent-proposal")
         entry_hash = self.store.audit(
             agent_id,

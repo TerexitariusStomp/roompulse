@@ -7,6 +7,7 @@ libtorrent backend is optional because Python packaging support varies by platfo
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -98,6 +99,11 @@ class LibtorrentSeedDaemon:
                     continue
         self.manifest_path = self.state_dir / "seeds.json" if self.state_dir else None
         if self.state_dir:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(self.state_dir, 0o700)
+            except OSError:
+                pass
             (self.state_dir / "torrents").mkdir(parents=True, exist_ok=True)
 
     def seed_bundle(self, bundle_dir: str | Path, torrent_path: str | Path, remember: bool = True) -> object:
@@ -176,7 +182,10 @@ class LibtorrentSeedDaemon:
                     host, port = peer.ip
                 except (AttributeError, TypeError, ValueError):
                     continue
-                endpoint = (str(host), int(port))
+                try:
+                    endpoint = validate_host_port(str(host), int(port))
+                except ValueError:
+                    continue
                 if endpoint not in self.known_peers:
                     self.known_peers.append(endpoint)
                 count += 1
@@ -220,7 +229,15 @@ class LibtorrentSeedDaemon:
     def save_peer_cache(self) -> None:
         if self.peer_cache_path:
             self.peer_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(self.peer_cache_path.parent, 0o700)
+            except OSError:
+                pass
             self.peer_cache_path.write_text(json.dumps(self.known_peers))
+            try:
+                os.chmod(self.peer_cache_path, 0o600)
+            except OSError:
+                pass
 
     def stop(self) -> None:
         self.save_peer_cache()

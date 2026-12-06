@@ -110,11 +110,19 @@ class NodeStore:
         self.db.commit()
 
     @synchronized
+    def ping(self) -> bool:
+        row = self.db.execute("SELECT 1").fetchone()
+        return row is not None and row[0] == 1
+
+    @synchronized
     def schema_version(self) -> int:
         return int(self.db.execute("PRAGMA user_version").fetchone()[0])
 
     @synchronized
     def upsert_artifact(self, artifact: SignedArtifact, status: str) -> None:
+        existing_status = self.artifact_status(artifact.artifact_id)
+        if existing_status == "revoked" and status != "revoked":
+            raise ValueError("revoked artifact status is terminal")
         artifact_json = artifact.to_json_bytes().decode("utf-8")
         with self.db:
             self.db.execute(
