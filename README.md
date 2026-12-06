@@ -11,11 +11,11 @@ The repository now contains tested implementations for the full prototype roadma
 ### Privacy-preserving federated artifacts
 
 - Signed canonical artifacts with Ed25519 verification, artifact identity checks, bundle hash validation, and a deterministic public-privacy gate.
-- SQLite catalog, FTS search, publication queue, control-event history, and hash-chained audit log with verification.
+- Versioned SQLite catalog, FTS search, publication queue, control-event history, hash-chained audit log with verification, owner-only local-state permissions, and consistent non-destructive backups.
 - Trusted publisher/validator policy, artifact-age enforcement, validation-attestation quorum, explicit revocation authority, rollback application, and publication blocking for revoked artifacts.
 - Deterministic replay metrics, validation attestations, section-aware experiment validation, and difference-in-differences evidence summaries.
 - Threshold secret-sharing primitives for small fixed-point federated model updates. This is a cryptographic building block, not a complete asynchronous secure-aggregation protocol.
-- Robust coordinatewise-median prototype aggregation for small numeric model updates.
+- Robust coordinatewise-median aggregation for small numeric model updates, with optional non-executable SafeTensors parameter payloads.
 
 ### Aggregate-only perception and venue sensing
 
@@ -35,7 +35,9 @@ The repository now contains tested implementations for the full prototype roadma
 - Guarded playback adapter boundary, simulated adapter, official VirtualDJ Network Control HTTP client, and binary OSC 1.0 Mixxx adapter.
 - Semantic playback mapping validation: explicit command slots, allow/deny validation, transition timing validation, bounded intensity, human-confirmation blocking, and dry-run defaults.
 - Explicit Art-Net DMX lighting integration with validated scenes, dry-run defaults, and optional guarded control-loop wiring.
-- Local operator dashboard showing aggregate room state, control events, guarded simulation, publication queue, catalog status, and audit-chain integrity.
+- Continuous guarded `control-daemon` operation with aggregate-source freshness checks, fail-closed source outages, playback command cooldowns, resource protection, and local event/audit recording.
+- Persistent software emergency-stop interlock shared by CLI, API/dashboard, playback, and lighting control paths. It blocks future software control but does not replace physical cutoff/override controls.
+- Local operator dashboard showing aggregate room state, control events, emergency-stop state, guarded simulation, publication queue, catalog status, and audit-chain integrity.
 
 ### Strict-serverless distribution
 
@@ -61,7 +63,7 @@ chmod 600 ./operator-token
 uv run roompulse serve-api --operator-token-file ./operator-token
 ```
 
-Open `http://127.0.0.1:8787/`. The dashboard prompts for the bearer token when required. Non-loopback API binding requires both bearer authentication and TLS certificate/key files. The dashboard is local-first and dependency-free; it displays aggregate state only, and the control button runs the simulated guarded playback adapter rather than real playback or lighting.
+Open `http://127.0.0.1:8787/`. The dashboard prompts for the bearer token when required. Non-loopback API binding requires both bearer authentication and TLS certificate/key files. The dashboard is local-first and dependency-free; it displays aggregate state only, exposes the emergency-stop interlock, and the control button runs the simulated guarded playback adapter rather than real playback or lighting. Authenticated `/ready` and Prometheus-style `/metrics` endpoints expose schema, audit, queue, and emergency-stop state for operator-local monitoring.
 
 Design and product context are recorded in `DESIGN.md`, `.impeccable/design.json`, and `PRODUCT.md`.
 
@@ -84,6 +86,30 @@ uv run roompulse import-bundle ./bundles/<bundle> \
 ```
 
 `--trusted-key` controls catalog adoption trust. `--trusted-revoker` is separate: an artifact publisher may revoke its own artifact, but third-party revocations are ignored unless the revoker is explicitly trusted. Revoked artifacts cannot enter the publication queue.
+
+### Continuous control, emergency stop, backup, and federated validation
+
+```bash
+# One-shot commissioning check; omit --iterations for continuous service operation.
+uv run roompulse control-daemon \
+  --metrics-json /var/lib/roompulse/zone-metrics.json \
+  --iterations 1 --interval 1
+
+# Persistent software interlock. Physical emergency controls remain mandatory.
+uv run roompulse emergency-stop
+uv run roompulse release-emergency-stop
+
+# Consistent owner-only SQLite backup; destination must not already exist.
+uv run roompulse backup-store /var/lib/roompulse/backups/catalog-$(date +%Y%m%d%H%M).sqlite3
+
+# Aggregate-only validation and quorum-gated model adoption.
+uv run roompulse publish-validation <model-artifact-id> \
+  --result pass --metrics-json aggregate-validation-metrics.json \
+  --secret-file validator.key
+uv run roompulse aggregate-models --include-rejected
+```
+
+`control-daemon` uses simulated playback unless explicit venue-validated VirtualDJ/Mixxx semantic mapping files are supplied. Lighting likewise requires an explicit Art-Net mapping. Mapping `dry_run` defaults to true and should only be changed after commissioning tests.
 
 ### Sensor fusion and calibration
 
