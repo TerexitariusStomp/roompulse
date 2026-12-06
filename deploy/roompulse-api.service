@@ -1,7 +1,7 @@
 [Unit]
 Description=RoomPulse local operator API
 After=network.target
-Documentation=file:/opt/roompulse/README.md
+Documentation=file:/opt/roompulse/README.md file:/opt/roompulse/docs/PRODUCTION.md
 
 [Service]
 Type=simple
@@ -18,6 +18,9 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/roompulse
+PrivateDevices=true
+ProtectClock=true
+RestrictNamespaces=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

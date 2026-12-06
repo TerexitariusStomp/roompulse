@@ -144,6 +144,8 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--limit", type=int, default=20)
 
     sub.add_parser("queue")
+    backup = sub.add_parser("backup-store")
+    backup.add_argument("destination")
     process_queue = sub.add_parser("process-queue")
     process_queue.add_argument("bundle_parent")
     process_queue.add_argument("--torrents", action="store_true")
@@ -312,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(store.search(args.query, args.limit), indent=2))
         elif args.command == "queue":
             print(json.dumps(store.queue_entries(), indent=2))
+        elif args.command == "backup-store":
+            print(str(store.backup_to(args.destination)))
         elif args.command == "process-queue":
             from .publication import process_publication_queue
 

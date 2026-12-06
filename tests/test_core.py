@@ -1462,3 +1462,66 @@ def test_agent_proposal_cannot_overwrite_validated_catalog_status(tmp_path):
         service.submit_artifact_proposal(artifact.to_json_bytes().decode(), "agent", scope="contributor")
     assert store.artifact_status(artifact.artifact_id) == "validated"
     store.close()
+
+
+def test_store_backup_is_consistent_owner_only_and_non_destructive(tmp_path):
+    secret, _public = generate_keypair()
+    store = NodeStore(tmp_path / "source.sqlite3")
+    artifact = make_artifact(secret)
+    store.upsert_artifact(artifact, "validated")
+    store.audit("test", "backup-source")
+    backup = store.backup_to(tmp_path / "backup.sqlite3")
+    import os
+
+    assert os.stat(backup).st_mode & 0o777 == 0o600
+    restored = NodeStore(backup)
+    assert restored.get_artifact(artifact.artifact_id) is not None
+    assert restored.verify_audit_chain()["valid"] is True
+    with pytest.raises(FileExistsError):
+        store.backup_to(backup)
+    restored.close()
+    store.close()
+
+
+def test_operator_metrics_endpoint_requires_auth_and_exports_store_counters(tmp_path):
+    api = pytest.importorskip("fastapi")
+    testclient = pytest.importorskip("fastapi.testclient")
+    _ = api
+    secret, public = generate_keypair()
+    from roompulse_core.api import create_app
+
+    store = NodeStore(tmp_path / "metrics.sqlite3")
+    ingest_artifact_bytes(make_artifact(secret).to_json_bytes(), store, {public})
+    app = create_app(store, operator_token="operator-token-32-characters")
+    client = testclient.TestClient(app)
+    assert client.get("/metrics").status_code == 401
+    response = client.get("/metrics", headers={"Authorization": "Bearer operator-token-32-characters"})
+    assert response.status_code == 200
+    assert "roompulse_catalog_artifacts" in response.text
+    assert 'status="validated"' in response.text
+    assert "roompulse_audit_valid 1" in response.text
+    store.close()
+
+
+def test_torrent_peer_cache_and_manifest_are_private_and_valid_json(tmp_path):
+    lt = pytest.importorskip("libtorrent")
+    _ = lt
+    from roompulse_core.torrenting import LibtorrentSeedDaemon
+
+    daemon = LibtorrentSeedDaemon(peer_cache_path=tmp_path / "state" / "peers.json", state_dir=tmp_path / "state")
+    daemon.known_peers = [("127.0.0.1", 6881)]
+    daemon.save_peer_cache()
+    cache = tmp_path / "state" / "peers.json"
+    assert cache.stat().st_mode & 0o777 == 0o600
+    assert json.loads(cache.read_text()) == [["127.0.0.1", 6881]]
+    daemon.stop()
+
+
+def test_sqlite_store_and_wal_sidecars_are_owner_only(tmp_path):
+    store = NodeStore(tmp_path / "private.sqlite3")
+    store.audit("test", "permissions")
+    for suffix in ("", "-wal", "-shm"):
+        path = Path(str(tmp_path / "private.sqlite3") + suffix)
+        if path.exists():
+            assert path.stat().st_mode & 0o777 == 0o600
+    store.close()

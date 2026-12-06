@@ -11,7 +11,7 @@ RoomPulse can be hardened for careful venue pilots, but production use remains o
 
 ## Node configuration
 
-- [ ] Copy `configs/node.example.yaml` and fill in real trust keys, DHT nodes, API settings, and resource budgets.
+- [ ] Copy `deploy/node.example.yaml` for systemd deployments (or `configs/node.example.yaml` for local development) and fill in real trust keys, DHT nodes, API settings, and resource budgets.
 - [ ] Keep `strict_serverless: true` and `publication_default: public-anonymized-only` unchanged.
 - [ ] Use separate accepted signer, validator, and revoker keys. Do not make all publishers revokers.
 - [ ] Put signing secrets and operator tokens in owner-only `0600` files. Prefer `--secret-file` over shell arguments.
@@ -21,7 +21,8 @@ RoomPulse can be hardened for careful venue pilots, but production use remains o
 - [ ] Use an operator bearer token even on loopback unless unauthenticated loopback is explicitly accepted for local development.
 - [ ] For any non-loopback binding, use bearer authentication and TLS certificate/key files. Terminating TLS in a hardened local reverse proxy is acceptable if the upstream remains loopback-only.
 - [ ] Confirm security headers, external dashboard assets, request-size limits, and rate limits remain enabled.
-- [ ] Use the systemd hardening template in `deploy/roompulse-api.service` as a starting point and review it locally.
+- [ ] Use the systemd hardening template in `deploy/roompulse-api.service` as a starting point and review it locally. The deployment example expects writable state under `/var/lib/roompulse`.
+- [ ] Scrape the authenticated `/metrics` endpoint from an operator-local monitoring path; do not expose it publicly.
 
 ## Privacy and sensing
 
@@ -40,6 +41,7 @@ RoomPulse can be hardened for careful venue pilots, but production use remains o
 ## Distribution and evidence
 
 - [ ] Process publication queues with `process-queue`; inspect failed queue entries before retrying.
+- [ ] Take consistent owner-only SQLite backups with `roompulse backup-store <new-backup-path>` before upgrades or incident response; backup destinations must not already exist.
 - [ ] Verify bundle hashes on receiving nodes and audit-chain integrity after imports.
 - [ ] Use explicit DHT/bootstrap nodes. Measure connectivity realistically; do not assume Internet DHT availability in isolated venue networks.
 - [ ] Treat experiment summaries as evidence, not proof of causality. Do not publish local unit keys or raw observations.

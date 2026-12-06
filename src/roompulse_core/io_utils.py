@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -24,3 +26,28 @@ def read_text_bounded(path: str | Path, max_bytes: int = DEFAULT_MAX_INPUT_BYTES
 
 def read_json_bounded(path: str | Path, max_bytes: int = DEFAULT_MAX_INPUT_BYTES) -> Any:
     return json.loads(read_text_bounded(path, max_bytes))
+
+
+
+def write_text_private_atomic(path: str | Path, content: str) -> Path:
+    """Write private local state atomically with owner-only permissions."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(target.parent, 0o700)
+    except OSError:
+        pass
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    temporary_path = Path(temporary)
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, target)
+        os.chmod(target, 0o600)
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        raise
+    return target

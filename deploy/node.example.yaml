@@ -1,0 +1,30 @@
+# Production-oriented starting point for deploy/roompulse-api.service.
+# Copy to /etc/roompulse/node.yaml, replace keys, and keep the file owner-readable.
+node_id: roompulse-venue-node
+data_dir: /var/lib/roompulse
+strict_serverless: true
+publication_default: public-anonymized-only
+resource_budgets:
+  max_seed_kibps: 256
+  max_disk_mib: 2048
+  pause_when_host_busy: true
+trust:
+  require_signatures: true
+  accepted_signers: []
+  trusted_revokers: []
+agent_plugin:
+  default_scope: public-read
+  allow_venue_local_state: false
+api:
+  host: 127.0.0.1
+  port: 8787
+  operator_token_file: /etc/roompulse/operator-token
+  allow_unauthenticated_loopback: false
+  # For non-loopback binds, provide TLS files with the key at mode 0600.
+  # tls_certfile: /etc/roompulse/operator-cert.pem
+  # tls_keyfile: /etc/roompulse/operator-key.pem
+  max_body_bytes: 65536
+  rate_limit_per_minute: 120
+  control_rate_limit_per_minute: 12
+network:
+  dht_nodes: []

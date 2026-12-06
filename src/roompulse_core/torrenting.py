@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 from .bundles import copy_bundle
-from .io_utils import read_json_bounded
+from .io_utils import read_json_bounded, write_text_private_atomic
 from .network_utils import validate_host_port
 
 
@@ -133,7 +133,7 @@ class LibtorrentSeedDaemon:
             entries = read_json_bounded(self.manifest_path, 262144)
         entries = [entry for entry in entries if entry.get("bundle_dir") != str(bundle_dir)]
         entries.append({"bundle_dir": str(bundle_dir), "torrent_path": str(persisted_torrent)})
-        self.manifest_path.write_text(json.dumps(entries, indent=2, sort_keys=True))
+        write_text_private_atomic(self.manifest_path, json.dumps(entries, indent=2, sort_keys=True))
 
     def restore_persistent_seeds(self) -> int:
         if not self.state_dir or not self.manifest_path or not self.manifest_path.exists():
@@ -233,11 +233,7 @@ class LibtorrentSeedDaemon:
                 os.chmod(self.peer_cache_path.parent, 0o700)
             except OSError:
                 pass
-            self.peer_cache_path.write_text(json.dumps(self.known_peers))
-            try:
-                os.chmod(self.peer_cache_path, 0o600)
-            except OSError:
-                pass
+            write_text_private_atomic(self.peer_cache_path, json.dumps(self.known_peers))
 
     def stop(self) -> None:
         self.save_peer_cache()

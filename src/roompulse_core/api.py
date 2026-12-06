@@ -87,7 +87,17 @@ def create_app(
                     return JSONResponse({"detail": "request body too large"}, status_code=413)
             except ValueError:
                 return JSONResponse({"detail": "invalid content length"}, status_code=400)
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > max_body_bytes:
+                    return JSONResponse({"detail": "request body too large"}, status_code=413)
+                body.extend(chunk)
+            request._body = bytes(body)
         response = await call_next(request)
+        app.state.request_count = getattr(app.state, "request_count", 0) + 1
+        if response.status_code >= 500:
+            app.state.error_count = getattr(app.state, "error_count", 0) + 1
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
@@ -162,6 +172,40 @@ def create_app(
         if not ready:
             raise HTTPException(status_code=503, detail=payload)
         return payload
+
+
+    @app.get("/metrics", dependencies=[Depends(require_operator)])
+    def metrics() -> PlainTextResponse:
+        catalog_counts = store.catalog_counts()
+        queue_counts = store.queue_counts()
+        audit = store.verify_audit_chain()
+        lines = [
+            "# HELP roompulse_http_requests_total Operator API responses handled.",
+            "# TYPE roompulse_http_requests_total counter",
+            f"roompulse_http_requests_total {int(getattr(app.state, 'request_count', 0))}",
+            "# HELP roompulse_http_errors_total Operator API 5xx responses.",
+            "# TYPE roompulse_http_errors_total counter",
+            f"roompulse_http_errors_total {int(getattr(app.state, 'error_count', 0))}",
+            "# HELP roompulse_catalog_artifacts Catalog artifacts by status.",
+            "# TYPE roompulse_catalog_artifacts gauge",
+        ]
+        for status, count in sorted(catalog_counts.items()):
+            lines.append(f'roompulse_catalog_artifacts{{status="{status}"}} {count}')
+        lines.extend([
+            "# HELP roompulse_publication_queue_entries Publication queue entries by status.",
+            "# TYPE roompulse_publication_queue_entries gauge",
+        ])
+        for status, count in sorted(queue_counts.items()):
+            lines.append(f'roompulse_publication_queue_entries{{status="{status}"}} {count}')
+        lines.extend([
+            "# HELP roompulse_audit_entries Hash-chained audit entries.",
+            "# TYPE roompulse_audit_entries gauge",
+            f"roompulse_audit_entries {int(audit['entry_count'])}",
+            "# HELP roompulse_audit_valid Audit chain validity as 1 or 0.",
+            "# TYPE roompulse_audit_valid gauge",
+            f"roompulse_audit_valid {1 if audit['valid'] else 0}",
+        ])
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain")
 
     @app.get("/catalog", dependencies=[Depends(require_operator)])
     def catalog(q: str = "", limit: int = 20) -> dict[str, Any]:

@@ -29,7 +29,12 @@ def synchronized(method):
     @wraps(method)
     def wrapper(self, *args, **kwargs):
         with self._lock:
-            return method(self, *args, **kwargs)
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                secure_files = getattr(self, "_secure_sqlite_files", None)
+                if secure_files is not None:
+                    secure_files()
 
     return wrapper
 
@@ -52,6 +57,17 @@ class NodeStore:
         self.db.execute("PRAGMA busy_timeout=5000")
         self.db.execute("PRAGMA foreign_keys=ON")
         self._init_schema()
+        self._secure_sqlite_files()
+
+
+    def _secure_sqlite_files(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                candidate = Path(str(self.path) + suffix)
+                if candidate.exists():
+                    os.chmod(candidate, 0o600)
+            except OSError:
+                pass
 
     @synchronized
     def close(self) -> None:
@@ -108,6 +124,46 @@ class NodeStore:
         elif version != 1:
             raise RuntimeError(f"unsupported RoomPulse store schema version: {version}")
         self.db.commit()
+
+
+    @synchronized
+    def backup_to(self, destination: str | Path) -> Path:
+        """Create a consistent owner-only SQLite backup at a path that must not already exist."""
+        target = Path(destination)
+        if target.exists():
+            raise FileExistsError(f"backup destination already exists: {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(target.parent, 0o700)
+        except OSError:
+            pass
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(descriptor)
+        connection = None
+        try:
+            connection = sqlite3.connect(target)
+            self.db.backup(connection)
+        except Exception:
+            if connection is not None:
+                connection.close()
+            target.unlink(missing_ok=True)
+            raise
+        connection.close()
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+        return target
+
+    @synchronized
+    def catalog_counts(self) -> dict[str, int]:
+        rows = self.db.execute("SELECT status, COUNT(*) AS count FROM artifacts GROUP BY status").fetchall()
+        return {str(row["status"]): int(row["count"]) for row in rows}
+
+    @synchronized
+    def queue_counts(self) -> dict[str, int]:
+        rows = self.db.execute("SELECT status, COUNT(*) AS count FROM publish_queue GROUP BY status").fetchall()
+        return {str(row["status"]): int(row["count"]) for row in rows}
 
     @synchronized
     def ping(self) -> bool:
