@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -1544,3 +1546,64 @@ def test_secure_share_reconstruction_rejects_noncanonical_or_out_of_field_values
     shares[0]["parameters"]["x"][0] = str(2**127 - 1)
     with pytest.raises(SecureAggregationError, match="prime field"):
         combine_secure_shares(shares, 2)
+
+
+def test_control_daemon_processes_one_metrics_iteration_and_records_event(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    metrics_path = tmp_path / "metrics.json"
+    metrics_path.write_text(json.dumps({"zones":[{
+        "zone_id":"floor","role":"dancefloor","occupancy":5,"active_ratio":.5,"motion_energy":.5,
+        "beat_alignment":.5,"phase_coherence":.5,"density":.3,"turbulence":.1,"confidence":.8
+    }]}))
+    store_path = tmp_path / "control.sqlite3"
+    assert main([
+        "--store", str(store_path), "control-daemon", "--metrics-json", str(metrics_path),
+        "--iterations", "1", "--interval", "0.1"
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "completed"
+    store = NodeStore(store_path)
+    assert len(store.control_events()) == 1
+    assert store.verify_audit_chain()["valid"] is True
+    store.close()
+
+
+def test_control_daemon_requires_metrics_source(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    assert main(["--store", str(tmp_path / "control.sqlite3"), "control-daemon", "--iterations", "1"]) == 2
+    assert "at least one zone metrics source" in capsys.readouterr().err
+
+
+def test_rate_limited_playback_adapter_blocks_repeated_non_maintain_commands():
+    from roompulse_core.playback import RateLimitedPlaybackAdapter, SimulatedPlaybackAdapter
+    from roompulse_core.policy import PolicyDecision
+
+    adapter = RateLimitedPlaybackAdapter(SimulatedPlaybackAdapter(), cooldown_seconds=60)
+    decision = PolicyDecision(
+        action="intensify-after-section", intensity_delta=1, confidence=.9,
+        transition_timing="post-drop-or-next-phrase", requires_human_confirmation=False,
+        suppress_intensification=False, rationale="test"
+    )
+    first = adapter.apply_intent(decision)
+    second = adapter.apply_intent(decision)
+    assert first.applied is True
+    assert second.applied is False
+    assert "cooldown" in second.detail
+
+
+def test_control_daemon_skips_stale_json_metrics(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    metrics_path = tmp_path / "metrics.json"
+    metrics_path.write_text('{"zones":[]}')
+    stale_time = time.time() - 120
+    os.utime(metrics_path, (stale_time, stale_time))
+    assert main([
+        "--store", str(tmp_path / "control.sqlite3"), "control-daemon", "--metrics-json", str(metrics_path),
+        "--iterations", "1", "--interval", "0.1", "--max-input-age", "5"
+    ]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "skipped"
+    assert "stale" in output["source_errors"][0]

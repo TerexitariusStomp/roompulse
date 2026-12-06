@@ -1,0 +1,36 @@
+# Optional continuous-control template. Customize metrics sources and mappings before enabling.
+# Copy to /etc/systemd/system/roompulse-control.service only after venue commissioning.
+[Unit]
+Description=RoomPulse guarded control daemon
+After=network.target roompulse-api.service
+Documentation=file:/opt/roompulse/docs/PRODUCTION.md
+
+[Service]
+Type=simple
+User=roompulse
+Group=roompulse
+WorkingDirectory=/opt/roompulse
+EnvironmentFile=-/etc/roompulse/roompulse.env
+# This conservative default reads operator-produced aggregate metrics and uses simulated playback.
+# Add explicit --virtualdj-mapping/--mixxx-mapping/--lighting-mapping only after validation.
+ExecStart=/opt/roompulse/.venv/bin/roompulse --config /etc/roompulse/node.yaml control-daemon --metrics-json /var/lib/roompulse/zone-metrics.json --interval 5
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/roompulse
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

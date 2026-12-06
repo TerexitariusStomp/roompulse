@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
@@ -103,6 +104,45 @@ class VirtualDJNetworkControlAdapter(PlaybackAdapter):
             ),
             payload={"requested_action": decision.action.value},
         )
+
+
+class RateLimitedPlaybackAdapter(PlaybackAdapter):
+    """Fail-closed cooldown wrapper for non-maintain semantic playback commands."""
+
+    def __init__(
+        self,
+        adapter: PlaybackAdapter,
+        cooldown_seconds: float = 30.0,
+        limited_slots: set[str] | None = None,
+    ) -> None:
+        if not 0 < cooldown_seconds <= 3600:
+            raise ValueError("playback cooldown must be within 0..3600 seconds")
+        self.adapter = adapter
+        self.cooldown_seconds = float(cooldown_seconds)
+        self.limited_slots = limited_slots or {"intensify", "reduce", "safety_hold"}
+        self.name = f"rate-limited-{adapter.name}"
+        self.capabilities = adapter.capabilities
+        self._last_applied: dict[str, float] = {}
+
+    def apply_intent(self, decision: PolicyDecision) -> ControlResult:
+        from .playback_semantics import semantic_slot
+
+        slot = semantic_slot(decision)
+        now = time.monotonic()
+        if slot in self.limited_slots:
+            last = self._last_applied.get(slot)
+            if last is not None and now - last < self.cooldown_seconds:
+                return ControlResult(
+                    False,
+                    self.name,
+                    f"playback command cooldown active for semantic slot {slot}",
+                    {"action": decision.action.value, "semantic_slot": slot, "cooldown_seconds": self.cooldown_seconds},
+                )
+        result = self.adapter.apply_intent(decision)
+        if result.applied:
+            self._last_applied[slot] = now
+            return ControlResult(result.applied, self.name, result.detail, result.payload)
+        return ControlResult(result.applied, self.name, result.detail, result.payload)
 
 
 class GuardedPlaybackOrchestrator:

@@ -65,3 +65,15 @@ Never wire raw frames, clips, face embeddings, track IDs, device identifiers, pa
 3. Revoke bad artifacts using an authorized publisher/revoker key.
 4. Stop seed daemon processes if network or host pressure is implicated.
 5. Verify `uv run roompulse audit` and `/audit/verify` before resuming experiments.
+
+## Continuous guarded control
+
+`control-daemon` reads aggregate zone metrics from one or more JSON/MQTT sources, fuses them, records every control event locally, and applies the guarded policy loop. Without explicit playback and lighting mappings it uses the simulated playback adapter and therefore does not control venue equipment.
+
+Example one-shot commissioning check:
+
+```bash
+roompulse --config /etc/roompulse/node.yaml control-daemon   --metrics-json /var/lib/roompulse/zone-metrics.json   --iterations 1 --interval 1
+```
+
+For live pilots, provide explicit venue-validated mapping files such as `--virtualdj-mapping`, `--mixxx-mapping`, and `--lighting-mapping`. Those mappings remain dry-run unless their own `dry_run` field is deliberately set false after testing. Source outages fail closed: an iteration with no valid zone metrics is skipped and audited. JSON metrics inputs must be fresh (`--max-input-age`, default 30 seconds), and non-maintain playback commands are rate-limited (`--playback-command-cooldown`, default 30 seconds) as a first safety layer. These controls do not replace venue-tested emergency stops or operator override.

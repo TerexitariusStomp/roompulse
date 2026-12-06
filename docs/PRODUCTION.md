@@ -34,7 +34,8 @@ RoomPulse can be hardened for careful venue pilots, but production use remains o
 ## Control authority and safety
 
 - [ ] Keep playback and lighting mappings dry-run until venue-specific commands, OSC addresses, transition timings, intensity bounds, and deny/allow rules are validated.
-- [ ] Test operator override, network failure, adapter failure, host-resource saturation, and emergency-stop behavior.
+- [ ] Test operator override, network failure, adapter failure, host-resource saturation, source-outage behavior, and emergency-stop behavior.
+- [ ] If continuous control is enabled, run `control-daemon` only with venue-validated aggregate metrics sources and explicit semantic playback/lighting mappings. Default simulated playback does not control real equipment.
 - [ ] Confirm critical resource mode blocks both playback and lighting execution.
 - [ ] Keep AI agents in proposal/validation scopes only.
 

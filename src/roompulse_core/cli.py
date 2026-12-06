@@ -146,6 +146,24 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("queue")
     backup = sub.add_parser("backup-store")
     backup.add_argument("destination")
+    control_daemon = sub.add_parser("control-daemon")
+    control_daemon.add_argument("--metrics-json", action="append", default=[], help="zone metrics JSON file source; repeatable")
+    control_daemon.add_argument("--mqtt-host", help="MQTT host for zone metrics")
+    control_daemon.add_argument("--mqtt-port", type=int, default=1883)
+    control_daemon.add_argument("--mqtt-topic", help="MQTT topic carrying aggregate zone metrics")
+    control_daemon.add_argument("--context-json", help="static environmental context JSON")
+    control_daemon.add_argument("--interval", type=float, default=5.0)
+    control_daemon.add_argument("--max-input-age", type=float, default=30.0)
+    control_daemon.add_argument("--playback-command-cooldown", type=float, default=30.0)
+    control_daemon.add_argument("--iterations", type=int, default=0, help="0 means run until stopped")
+    control_daemon.add_argument("--virtualdj-mapping", help="explicit validated VirtualDJ semantic mapping JSON")
+    control_daemon.add_argument("--virtualdj-url", default="http://127.0.0.1:8080")
+    control_daemon.add_argument("--mixxx-mapping", help="explicit validated Mixxx OSC mapping JSON")
+    control_daemon.add_argument("--mixxx-host", default="127.0.0.1")
+    control_daemon.add_argument("--mixxx-port", type=int, default=8000)
+    control_daemon.add_argument("--lighting-mapping", help="explicit validated Art-Net lighting mapping JSON")
+    control_daemon.add_argument("--lighting-host", default="127.0.0.1")
+    control_daemon.add_argument("--lighting-port", type=int, default=6454)
     process_queue = sub.add_parser("process-queue")
     process_queue.add_argument("bundle_parent")
     process_queue.add_argument("--torrents", action="store_true")
@@ -316,6 +334,123 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(store.queue_entries(), indent=2))
         elif args.command == "backup-store":
             print(str(store.backup_to(args.destination)))
+        elif args.command == "control-daemon":
+            import math
+
+            from .control_loop import run_control_step
+            from .fusion import read_fused_zone_metrics
+            from .inputs import StaticJSONMetricsSource
+            from .io_utils import read_json_bounded
+            from .lighting import ArtNetLightingAdapter, LightingSceneMapping
+            from .playback import (
+                GuardedPlaybackOrchestrator,
+                RateLimitedPlaybackAdapter,
+                SimulatedPlaybackAdapter,
+            )
+            from .rewards import control_event_payload
+            from .room_state import EnvironmentalContext
+
+            if not math.isfinite(args.interval) or not 0.1 <= args.interval <= 3600:
+                raise ValueError("control daemon interval must be within 0.1..3600 seconds")
+            if not 0 <= args.iterations <= 1_000_000:
+                raise ValueError("control daemon iterations must be within 0..1000000")
+            if not math.isfinite(args.max_input_age) or not 1 <= args.max_input_age <= 3600:
+                raise ValueError("max input age must be within 1..3600 seconds")
+            if not math.isfinite(args.playback_command_cooldown) or not 0.1 <= args.playback_command_cooldown <= 3600:
+                raise ValueError("playback command cooldown must be within 0.1..3600 seconds")
+            if args.virtualdj_mapping and args.mixxx_mapping:
+                raise ValueError("configure either VirtualDJ or Mixxx playback control, not both")
+            sources = [StaticJSONMetricsSource(path) for path in args.metrics_json]
+            if args.mqtt_host or args.mqtt_topic:
+                if not args.mqtt_host or not args.mqtt_topic:
+                    raise ValueError("MQTT ingestion requires both --mqtt-host and --mqtt-topic")
+                from .mqtt_input import MQTTZoneMetricsSource
+
+                sources.append(MQTTZoneMetricsSource(args.mqtt_host, args.mqtt_topic, args.mqtt_port))
+            if not sources:
+                raise ValueError("control daemon requires at least one zone metrics source")
+
+            if args.virtualdj_mapping:
+                from .playback_mapping import MappedVirtualDJAdapter, VirtualDJMappingConfig
+
+                playback_adapter = MappedVirtualDJAdapter(
+                    VirtualDJMappingConfig.load(args.virtualdj_mapping), base_url=args.virtualdj_url
+                )
+            elif args.mixxx_mapping:
+                from .mixxx_adapter import MixxxCommandMapping, MixxxOSCAdapter
+
+                playback_adapter = MixxxOSCAdapter(
+                    args.mixxx_host,
+                    args.mixxx_port,
+                    MixxxCommandMapping.load(args.mixxx_mapping),
+                )
+            else:
+                playback_adapter = SimulatedPlaybackAdapter()
+            lighting_adapter = None
+            if args.lighting_mapping:
+                lighting_adapter = ArtNetLightingAdapter(
+                    args.lighting_host,
+                    args.lighting_port,
+                    LightingSceneMapping.model_validate(read_json_bounded(args.lighting_mapping)),
+                )
+            context = EnvironmentalContext()
+            if args.context_json:
+                context = EnvironmentalContext.model_validate(read_json_bounded(args.context_json))
+            playback_adapter = RateLimitedPlaybackAdapter(playback_adapter, args.playback_command_cooldown)
+            orchestrator = GuardedPlaybackOrchestrator(playback_adapter)
+
+            iteration = 0
+            while True:
+                iteration += 1
+                active_sources = []
+                source_errors = []
+                for path in args.metrics_json:
+                    try:
+                        age = time.time() - Path(path).stat().st_mtime
+                        if age <= args.max_input_age:
+                            active_sources.append(StaticJSONMetricsSource(path))
+                        else:
+                            source_errors.append(f"{path}: metrics input is stale ({age:.1f}s old)")
+                    except OSError as exc:
+                        source_errors.append(f"{path}: {exc}")
+                active_sources.extend(source for source in sources if not isinstance(source, StaticJSONMetricsSource))
+                zones, fusion_errors = read_fused_zone_metrics(active_sources)
+                source_errors.extend(fusion_errors)
+                if not zones:
+                    summary = {
+                        "iteration": iteration,
+                        "status": "skipped",
+                        "reason": "no valid zone metrics",
+                        "source_errors": source_errors[:8],
+                    }
+                    store.audit("control-daemon", "control-step-skipped", summary)
+                else:
+                    result = run_control_step(
+                        zones,
+                        context,
+                        orchestrator,
+                        lighting_adapter=lighting_adapter,
+                        check_resources=True,
+                    )
+                    event_payload = control_event_payload(result)
+                    if source_errors:
+                        event_payload["source_errors"] = source_errors[:8]
+                    store.record_control_event(event_payload, None)
+                    summary = {
+                        "iteration": iteration,
+                        "status": "completed",
+                        "zones": len(zones),
+                        "action": result["decision"]["action"],
+                        "playback_adapter": result["playback_result"]["adapter"],
+                        "playback_applied": result["playback_result"]["applied"],
+                        "lighting_applied": None if result["lighting_result"] is None else result["lighting_result"]["applied"],
+                        "source_error_count": len(source_errors),
+                    }
+                    store.audit("control-daemon", "control-step-completed", summary)
+                print(json.dumps(summary, sort_keys=True), flush=True)
+                if args.iterations and iteration >= args.iterations:
+                    break
+                time.sleep(args.interval)
         elif args.command == "process-queue":
             from .publication import process_publication_queue
 
