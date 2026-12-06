@@ -106,3 +106,23 @@ def evaluate_model_artifact(
         publisher_trusted=publisher_trusted,
         validator_count=len(validators),
     )
+
+
+def select_adopted_model_artifacts(
+    artifacts: list[SignedArtifact],
+    validation_attestations: list[SignedArtifact],
+    revocations: list[SignedArtifact],
+    policy: TrustPolicy,
+) -> tuple[list[SignedArtifact], list[tuple[str, TrustDecision]]]:
+    """Return adopted model artifacts and explicit rejection decisions for the rest."""
+    adopted: list[SignedArtifact] = []
+    rejected: list[tuple[str, TrustDecision]] = []
+    for artifact in artifacts:
+        if artifact.content.artifact_type != "model_update":
+            continue
+        decision = evaluate_model_artifact(artifact, validation_attestations, policy, revocations)
+        if decision.adopt:
+            adopted.append(artifact)
+        else:
+            rejected.append((artifact.artifact_id, decision))
+    return adopted, rejected

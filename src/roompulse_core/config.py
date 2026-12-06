@@ -40,9 +40,12 @@ class TrustConfig(BaseModel):
 
     require_signatures: Literal[True] = True
     accepted_signers: list[str] = Field(default_factory=list)
+    accepted_validators: list[str] = Field(default_factory=list)
     trusted_revokers: list[str] = Field(default_factory=list)
+    validator_quorum: int = Field(default=1, ge=1, le=100)
+    max_artifact_age_hours: int | None = Field(default=None, ge=1)
 
-    @field_validator("accepted_signers", "trusted_revokers")
+    @field_validator("accepted_signers", "accepted_validators", "trusted_revokers")
     @classmethod
     def valid_keys(cls, values: list[str]) -> list[str]:
         return [validate_public_key(value) for value in values]

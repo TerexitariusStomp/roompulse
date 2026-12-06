@@ -13,7 +13,7 @@ RoomPulse can be hardened for careful venue pilots, but production use remains o
 
 - [ ] Copy `deploy/node.example.yaml` for systemd deployments (or `configs/node.example.yaml` for local development) and fill in real trust keys, DHT nodes, API settings, and resource budgets.
 - [ ] Keep `strict_serverless: true` and `publication_default: public-anonymized-only` unchanged.
-- [ ] Use separate accepted signer, validator, and revoker keys. Do not make all publishers revokers.
+- [ ] Use separate accepted signer, validator, and revoker keys. Do not make all publishers revokers. Configure `accepted_validators`, `validator_quorum`, and a venue-appropriate `max_artifact_age_hours` before adopting federated model updates.
 - [ ] Put signing secrets and operator tokens in owner-only `0600` files. Prefer `--secret-file` over shell arguments.
 
 ## Operator API

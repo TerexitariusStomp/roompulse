@@ -77,3 +77,25 @@ roompulse --config /etc/roompulse/node.yaml control-daemon   --metrics-json /var
 ```
 
 For live pilots, provide explicit venue-validated mapping files such as `--virtualdj-mapping`, `--mixxx-mapping`, and `--lighting-mapping`. Those mappings remain dry-run unless their own `dry_run` field is deliberately set false after testing. Source outages fail closed: an iteration with no valid zone metrics is skipped and audited. JSON metrics inputs must be fresh (`--max-input-age`, default 30 seconds), and non-maintain playback commands are rate-limited (`--playback-command-cooldown`, default 30 seconds) as a first safety layer. These controls do not replace venue-tested emergency stops or operator override.
+
+## Federated model validation and adoption
+
+Model aggregation is quorum-gated. Configure separate publisher, validator, and revoker keys in `trust:` before relying on it:
+
+```yaml
+trust:
+  accepted_signers: ["publisher-public-key"]
+  accepted_validators: ["validator-public-key"]
+  trusted_revokers: ["revoker-public-key"]
+  validator_quorum: 1
+  max_artifact_age_hours: 720
+```
+
+Validators can publish aggregate-only attestations without exposing raw local observations:
+
+```bash
+roompulse --config node.yaml publish-validation <model-artifact-id>   --result pass --metrics-json aggregate-validation-metrics.json   --secret-file validator.key
+roompulse --config node.yaml aggregate-models --include-rejected
+```
+
+Only validated model artifacts with trusted publisher signatures, sufficient accepted-validator quorum, no trusted revocation, and acceptable age are adopted. Rejection reasons can be inspected with `--include-rejected`.

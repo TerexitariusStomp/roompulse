@@ -1607,3 +1607,87 @@ def test_control_daemon_skips_stale_json_metrics(tmp_path, capsys):
     output = json.loads(capsys.readouterr().out)
     assert output["status"] == "skipped"
     assert "stale" in output["source_errors"][0]
+
+
+def test_safetensors_model_parameters_participate_in_robust_aggregation():
+    pytest.importorskip("safetensors")
+    from roompulse_core.federated import aggregate_model_artifacts, extract_numeric_parameters
+    from roompulse_core.model_payloads import encode_safetensors_tensors
+
+    encoded = encode_safetensors_tensors({"weights": [1.0, 3.0]})
+    extracted = extract_numeric_parameters({"parameters_safetensors": encoded})
+    assert extracted == {"weights": [1.0, 3.0]}
+    secret, public = generate_keypair()
+    content = ArtifactContent(
+        artifact_type="model_update",
+        created_bucket="2026-01-02T03",
+        publisher_pubkey=public,
+        license="AGPL-3.0-or-later",
+        payload={"parameters_safetensors": encoded},
+    )
+    artifact = SignedArtifact.from_content(content, [sign_content(content, secret)])
+    result = aggregate_model_artifacts([artifact])
+    assert result["input_updates"] == 1
+    assert result["parameters"]["weights"] == [1.0, 3.0]
+
+
+def test_cli_validation_and_quorum_gated_model_aggregation(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    publisher_secret, publisher_public = generate_keypair()
+    validator_secret, validator_public = generate_keypair()
+    validator_key = tmp_path / "validator.key"
+    validator_key.write_text(validator_secret)
+    validator_key.chmod(0o600)
+    model_content = ArtifactContent(
+        artifact_type="model_update", created_bucket="2026-01-02T03", publisher_pubkey=publisher_public,
+        license="AGPL-3.0-or-later", payload={"parameters":{"weights":[1.0,2.0]}}
+    )
+    model = SignedArtifact.from_content(model_content, [sign_content(model_content, publisher_secret)])
+    store_path = tmp_path / "trust.sqlite3"
+    store = NodeStore(store_path)
+    store.upsert_artifact(model, "validated")
+    store.close()
+    config_path = tmp_path / "node.yaml"
+    config_path.write_text(
+        "trust:\n"
+        f"  accepted_signers: ['{publisher_public}']\n"
+        f"  accepted_validators: ['{validator_public}']\n"
+        "  validator_quorum: 1\n"
+    )
+    assert main([
+        "--config", str(config_path), "--store", str(store_path), "publish-validation", model.artifact_id,
+        "--result", "pass", "--secret-file", str(validator_key)
+    ]) == 0
+    capsys.readouterr()
+    assert main(["--config", str(config_path), "--store", str(store_path), "aggregate-models", "--include-rejected"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["adopted_updates"] == 1
+    assert output["input_updates"] == 1
+    assert output["parameters"]["weights"] == [1.0, 2.0]
+
+
+def test_model_aggregation_rejects_missing_validator_quorum(tmp_path, capsys):
+    from roompulse_core.cli import main
+
+    publisher_secret, publisher_public = generate_keypair()
+    model_content = ArtifactContent(
+        artifact_type="model_update", created_bucket="2026-01-02T03", publisher_pubkey=publisher_public,
+        license="AGPL-3.0-or-later", payload={"parameters":{"weights":[1.0]}}
+    )
+    model = SignedArtifact.from_content(model_content, [sign_content(model_content, publisher_secret)])
+    store_path = tmp_path / "no-quorum.sqlite3"
+    store = NodeStore(store_path)
+    store.upsert_artifact(model, "validated")
+    store.close()
+    config_path = tmp_path / "node.yaml"
+    config_path.write_text(
+        "trust:\n"
+        f"  accepted_signers: ['{publisher_public}']\n"
+        "  validator_quorum: 1\n"
+    )
+    assert main(["--config", str(config_path), "--store", str(store_path), "aggregate-models", "--include-rejected"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["adopted_updates"] == 0
+    assert output["input_updates"] == 0
+    assert output["rejected"][0]["reason"] == "missing trusted publisher or validator quorum"

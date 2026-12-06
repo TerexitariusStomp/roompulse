@@ -9,7 +9,10 @@ resource_budgets:
 trust:
   require_signatures: true
   accepted_signers: []
+  accepted_validators: []
   trusted_revokers: []
+  validator_quorum: 1
+  # max_artifact_age_hours: 720
 agent_plugin:
   default_scope: public-read
   allow_venue_local_state: false

@@ -122,6 +122,14 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--trusted-key", action="append", default=[])
     ingest.add_argument("--trusted-revoker", action="append", default=[])
 
+    validate_model = sub.add_parser("publish-validation")
+    validate_model.add_argument("target_artifact_id")
+    validate_model.add_argument("--result", choices=["pass", "fail", "inconclusive"], required=True)
+    validate_model.add_argument("--metrics-json")
+    validate_model.add_argument("--secret")
+    validate_model.add_argument("--secret-file", help="0600 file containing the base64 secret key")
+    aggregate_models = sub.add_parser("aggregate-models")
+    aggregate_models.add_argument("--include-rejected", action="store_true")
     export = sub.add_parser("export")
     export.add_argument("artifact_id")
     export.add_argument("bundle_parent")
@@ -309,6 +317,52 @@ def main(argv: list[str] | None = None) -> int:
             data = Path(args.artifact_file).read_bytes()
             result = ingest_artifact_bytes(data, store, set(args.trusted_key or config.trust.accepted_signers), trusted_revokers=set(args.trusted_revoker or config.trust.trusted_revokers))
             print(json.dumps(result.__dict__, indent=2))
+        elif args.command == "publish-validation":
+            from .io_utils import read_json_bounded
+            from .validation import create_validation_attestation
+
+            metrics = read_json_bounded(args.metrics_json) if args.metrics_json else {}
+            if not isinstance(metrics, dict):
+                raise ValueError("validation metrics JSON must be an object")
+            artifact = create_validation_attestation(
+                _read_secret(args.secret, args.secret_file), args.target_artifact_id, args.result, metrics
+            )
+            result = publish_local_artifact(artifact, store, trusted_revokers=set(config.trust.trusted_revokers))
+            print(json.dumps(result.__dict__, indent=2))
+        elif args.command == "aggregate-models":
+            from .federated import aggregate_model_artifacts
+            from .trust import TrustPolicy, select_adopted_model_artifacts
+
+            policy = TrustPolicy(
+                accepted_publishers=set(config.trust.accepted_signers),
+                accepted_validators=set(config.trust.accepted_validators),
+                trusted_revokers=set(config.trust.trusted_revokers),
+                validator_quorum=config.trust.validator_quorum,
+                max_artifact_age_hours=config.trust.max_artifact_age_hours,
+            )
+            adopted, rejected = select_adopted_model_artifacts(
+                [artifact for artifact in store.artifacts_of_type("model_update") if store.artifact_status(artifact.artifact_id) == "validated"],
+                store.artifacts_of_type("validation_attestation"),
+                store.artifacts_of_type("revocation"),
+                policy,
+            )
+            if adopted:
+                output = aggregate_model_artifacts(adopted)
+            else:
+                output = {
+                    "aggregation": "coordinatewise-median",
+                    "input_updates": 0,
+                    "skipped_artifacts": 0,
+                    "parameters": {},
+                    "robustness_note": "no trusted quorum-approved model updates were adopted",
+                }
+            output["adopted_updates"] = len(adopted)
+            if args.include_rejected:
+                output["rejected"] = [
+                    {"artifact_id": artifact_id, "reason": decision.reason, "validator_count": decision.validator_count}
+                    for artifact_id, decision in rejected
+                ]
+            print(json.dumps(output, indent=2))
         elif args.command == "export":
             artifact = store.get_artifact(args.artifact_id)
             if artifact is None:

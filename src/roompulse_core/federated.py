@@ -1,8 +1,8 @@
 """Small robust aggregation primitives for artifact-mediated federated learning.
 
 The first networked models should be small interpretable policy/reward priors. JSON numeric
-vectors are acceptable for prototype tests; production binary model exchange should use
-SafeTensors or another non-executable format.
+vectors are supported for small interpretable models; `parameters_safetensors` is supported
+for non-executable binary tensor exchange when the optional models extra is installed.
 """
 
 from __future__ import annotations
@@ -22,6 +22,18 @@ class ModelUpdateError(ValueError):
 
 def extract_numeric_parameters(payload: dict[str, Any]) -> dict[str, list[float]]:
     parameters = payload.get("parameters")
+    encoded = payload.get("parameters_safetensors")
+    if parameters is not None and encoded is not None:
+        raise ModelUpdateError("model update must not contain ambiguous JSON and SafeTensors parameters")
+    if parameters is None and encoded is not None:
+        if not isinstance(encoded, str) or len(encoded) > 1_500_000:
+            raise ModelUpdateError("SafeTensors parameter payload is missing or too large")
+        try:
+            from .model_payloads import decode_safetensors_tensors
+
+            parameters = decode_safetensors_tensors(encoded)
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise ModelUpdateError(f"invalid SafeTensors parameter payload: {exc}") from exc
     if not isinstance(parameters, dict) or not parameters:
         raise ModelUpdateError("model update payload must contain non-empty numeric parameters")
     count = 0
