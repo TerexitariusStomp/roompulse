@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +23,21 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def synchronized(method):
+    """Serialize access to the shared SQLite connection used by local services."""
+
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class NodeStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
+        self._lock = threading.RLock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(self.path.parent, 0o700)
@@ -39,6 +53,7 @@ class NodeStore:
         self.db.execute("PRAGMA foreign_keys=ON")
         self._init_schema()
 
+    @synchronized
     def close(self) -> None:
         self.db.close()
 
@@ -94,9 +109,11 @@ class NodeStore:
             raise RuntimeError(f"unsupported RoomPulse store schema version: {version}")
         self.db.commit()
 
+    @synchronized
     def schema_version(self) -> int:
         return int(self.db.execute("PRAGMA user_version").fetchone()[0])
 
+    @synchronized
     def upsert_artifact(self, artifact: SignedArtifact, status: str) -> None:
         artifact_json = artifact.to_json_bytes().decode("utf-8")
         with self.db:
@@ -125,12 +142,14 @@ class NodeStore:
                     (artifact.artifact_id, body),
                 )
 
+    @synchronized
     def artifacts_of_type(self, artifact_type: str) -> list[SignedArtifact]:
         rows = self.db.execute(
             "SELECT artifact_json FROM artifacts WHERE artifact_type=?", (artifact_type,)
         ).fetchall()
         return [SignedArtifact.from_json_bytes(row["artifact_json"].encode("utf-8")) for row in rows]
 
+    @synchronized
     def get_artifact(self, artifact_id: str) -> SignedArtifact | None:
         row = self.db.execute(
             "SELECT artifact_json FROM artifacts WHERE artifact_id=?", (artifact_id,)
@@ -139,12 +158,14 @@ class NodeStore:
             return None
         return SignedArtifact.from_json_bytes(row["artifact_json"].encode("utf-8"))
 
+    @synchronized
     def artifact_status(self, artifact_id: str) -> str | None:
         row = self.db.execute(
             "SELECT status FROM artifacts WHERE artifact_id=?", (artifact_id,)
         ).fetchone()
         return None if row is None else row["status"]
 
+    @synchronized
     def search(self, query: str = "", limit: int = 20) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 100))
         if query and self.fts_enabled:
@@ -175,6 +196,7 @@ class NodeStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    @synchronized
     def enqueue_publication(self, artifact_id: str) -> None:
         status = self.artifact_status(artifact_id)
         if status is None:
@@ -190,12 +212,14 @@ class NodeStore:
                 (artifact_id, "queued", utc_now()),
             )
 
+    @synchronized
     def queue_entries(self) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT artifact_id,status,queued_at,last_error FROM publish_queue ORDER BY queued_at"
         ).fetchall()
         return [dict(row) for row in rows]
 
+    @synchronized
     def mark_queue(self, artifact_id: str, status: str, error: str | None = None) -> None:
         with self.db:
             self.db.execute(
@@ -203,6 +227,7 @@ class NodeStore:
                 (status, error, artifact_id),
             )
 
+    @synchronized
     def record_control_event(self, event: dict[str, Any], reward: float | None = None) -> int:
         with self.db:
             cursor = self.db.execute(
@@ -211,12 +236,14 @@ class NodeStore:
             )
         return int(cursor.lastrowid)
 
+    @synchronized
     def control_events(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT * FROM control_events ORDER BY id DESC LIMIT ?", (max(1, min(limit, 500)),)
         ).fetchall()
         return [dict(row) for row in rows]
 
+    @synchronized
     def audit(
         self,
         actor: str,
@@ -242,6 +269,7 @@ class NodeStore:
             )
         return entry_hash
 
+    @synchronized
     def verify_audit_chain(self) -> dict[str, Any]:
         rows = self.db.execute("SELECT * FROM audit_log ORDER BY seq ASC").fetchall()
         prev_hash = "0" * 64
@@ -255,6 +283,7 @@ class NodeStore:
             prev_hash = row["entry_hash"]
         return {"valid": True, "entry_count": len(rows), "broken_seq": None}
 
+    @synchronized
     def audit_entries(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?", (max(1, min(limit, 500)),)

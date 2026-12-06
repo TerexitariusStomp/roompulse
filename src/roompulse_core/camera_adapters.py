@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import secrets
 import time
 import urllib.request
@@ -62,11 +63,13 @@ class FrigateEventAggregator(ZoneMetricsSource):
         zone_roles: dict[str, ZoneRole] | None = None,
         window_seconds: float = 30.0,
         max_window_events: int = 200,
+        max_tracks: int = 1000,
     ) -> None:
         self.zone_roles = zone_roles or {}
         self.window_seconds = window_seconds
         self.events: deque[dict[str, Any]] = deque(maxlen=max_window_events)
         self.tracks: dict[str, dict[str, Any]] = {}
+        self.max_tracks = max(1, int(max_tracks))
         self.descriptor = InputDescriptor(
             input_id="frigate-event-aggregator",
             capability=InputCapability.CAMERA_NATIVE_ANALYTICS,
@@ -86,10 +89,15 @@ class FrigateEventAggregator(ZoneMetricsSource):
         entered = set(item.get("entered_zones") or [])
         event_type = str(event.get("type", "update"))
         track_key = str(item.get("id", item.get("track_id", "anonymous")))
-        zone_set = {str(zone) for zone in zones}
+        if len(track_key) > 128 or len(zones) > 64 or not math.isfinite(confidence):
+            return
+        zone_set = {str(zone) for zone in zones if len(str(zone)) <= 120}
         if event_type == "end":
             self.tracks.pop(track_key, None)
         elif zone_set:
+            if track_key not in self.tracks and len(self.tracks) >= self.max_tracks:
+                oldest = min(self.tracks, key=lambda key: self.tracks[key]["at"])
+                self.tracks.pop(oldest, None)
             self.tracks[track_key] = {"zones": zone_set, "at": at, "confidence": confidence}
         for zone in zone_set:
             self.events.append(

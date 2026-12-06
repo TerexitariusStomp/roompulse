@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +11,26 @@ from .federation import validate_signed_artifact
 from .store import NodeStore
 
 
+def directory_size_bytes(root: Path) -> int:
+    total = 0
+    if not root.exists():
+        return 0
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            try:
+                total += (Path(base) / name).stat().st_size
+            except OSError:
+                continue
+    return total
+
+
 def process_publication_queue(
     store: NodeStore,
     bundle_parent: str | Path,
     make_torrents: bool = False,
     torrent_parent: str | Path | None = None,
     include_failed: bool = False,
+    max_disk_bytes: int | None = None,
 ) -> list[dict[str, Any]]:
     """Export queued validated artifacts into immutable bundles.
 
@@ -42,6 +57,10 @@ def process_publication_queue(
             if store.artifact_status(artifact_id) != "validated":
                 raise ValueError(f"artifact status {store.artifact_status(artifact_id)!r} is not publishable")
             validate_signed_artifact(artifact)
+            if max_disk_bytes is not None:
+                projected = directory_size_bytes(parent) + len(artifact.to_json_bytes()) + 4096
+                if projected > max_disk_bytes:
+                    raise ValueError("publication disk budget would be exceeded")
             token = artifact_storage_token(artifact_id)
             bundle = write_bundle(artifact, parent / token)
             result.update({"status": "exported", "bundle_dir": str(bundle)})

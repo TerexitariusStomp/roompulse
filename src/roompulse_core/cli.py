@@ -302,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
                 make_torrents=args.torrents,
                 torrent_parent=args.torrent_parent,
                 include_failed=args.include_failed,
+                max_disk_bytes=config.resource_budgets.max_disk_mib * 1024 * 1024,
             ), indent=2))
         elif args.command == "audit":
             print(json.dumps(store.audit_entries(), indent=2))

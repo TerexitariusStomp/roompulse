@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import secrets
+import threading
+import time
 from importlib import resources
 from typing import Any
 
@@ -18,15 +20,41 @@ try:
 except ImportError:  # pragma: no cover - create_app raises a clearer optional-extra error
     OperatorRequest = Any
 
+
+class SlidingWindowRateLimiter:
+    def __init__(self) -> None:
+        self._events: dict[tuple[str, str], list[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, bucket: str, key: str, limit: int, window_seconds: float = 60.0) -> bool:
+        now = time.monotonic()
+        identity = (bucket, key)
+        with self._lock:
+            events = [at for at in self._events.get(identity, []) if now - at < window_seconds]
+            if len(events) >= limit:
+                self._events[identity] = events
+                return False
+            events.append(now)
+            self._events[identity] = events
+            return True
+
 MAX_CONTROL_ZONES = 64
 
 
-def create_app(store: NodeStore, operator_token: str | None = None, max_body_bytes: int = 65536):
+def create_app(
+    store: NodeStore,
+    operator_token: str | None = None,
+    max_body_bytes: int = 65536,
+    rate_limit_per_minute: int = 120,
+    control_rate_limit_per_minute: int = 12,
+):
     try:
         from fastapi import Depends, FastAPI, HTTPException, Request
         from fastapi.responses import HTMLResponse, JSONResponse
     except ImportError as exc:
         raise RuntimeError("install roompulse-core[api] for the operator API") from exc
+
+    rate_limiter = SlidingWindowRateLimiter()
 
     app = FastAPI(
         title="RoomPulse local operator API",
@@ -37,6 +65,16 @@ def create_app(store: NodeStore, operator_token: str | None = None, max_body_byt
     )
     @app.middleware("http")
     async def hardening_middleware(request: Request, call_next):
+        client_key = request.client.host if request.client else "local"
+        if request.url.path != "/":
+            bucket = "control-step" if request.url.path == "/control-step" else "api"
+            limit = control_rate_limit_per_minute if bucket == "control-step" else rate_limit_per_minute
+            if not rate_limiter.allow(bucket, client_key, limit):
+                return JSONResponse(
+                    {"detail": "rate limit exceeded"},
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                )
         content_length = request.headers.get("content-length")
         if content_length:
             try:

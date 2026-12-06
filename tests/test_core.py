@@ -1269,3 +1269,64 @@ def test_control_loop_fails_closed_for_resource_critical_lighting_and_adapter_er
     critical = run_control_step([zone], EnvironmentalContext(), GuardedPlaybackOrchestrator(SimulatedPlaybackAdapter()), lighting_adapter=BrokenLighting(), check_resources=True)
     assert critical["resource"]["mode"] == ResourceMode.CRITICAL
     assert "resource mode is critical" in critical["lighting_result"]["detail"]
+
+
+def test_store_serializes_concurrent_writes(tmp_path):
+    import threading
+
+    store = NodeStore(tmp_path / "concurrent.sqlite3")
+    errors = []
+    def writer(index):
+        try:
+            for item in range(20):
+                store.record_control_event({"thread": index, "item": item}, None)
+                store.audit("test", "write", {"thread": index, "item": item})
+        except Exception as exc:  # noqa: BLE001 - test captures cross-thread failures
+            errors.append(exc)
+    threads = [threading.Thread(target=writer, args=(index,)) for index in range(4)]
+    for thread in threads: thread.start()
+    for thread in threads: thread.join()
+    assert errors == []
+    assert len(store.control_events(500)) == 80
+    assert store.verify_audit_chain()["valid"] is True
+    store.close()
+
+
+def test_operator_api_rate_limits_control_mutations(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    store = NodeStore(tmp_path / "rate-limit.sqlite3")
+    client = TestClient(create_app(store, control_rate_limit_per_minute=1))
+    payload = {"zones": []}
+    assert client.post("/control-step", json=payload).status_code == 200
+    limited = client.post("/control-step", json=payload)
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"] == "60"
+    store.close()
+
+
+def test_publication_disk_budget_fails_closed(tmp_path):
+    from roompulse_core.publication import process_publication_queue
+
+    secret, _public = generate_keypair()
+    store = NodeStore(tmp_path / "budget.sqlite3")
+    artifact = make_artifact(secret)
+    publish_local_artifact(artifact, store)
+    results = process_publication_queue(store, tmp_path / "bundles", max_disk_bytes=1)
+    assert results[0]["status"] == "failed"
+    assert "disk budget" in results[0]["error"]
+    store.close()
+
+
+def test_frigate_aggregator_caps_track_memory_and_rejects_oversized_ids():
+    from roompulse_core.camera_adapters import FrigateEventAggregator
+
+    aggregator = FrigateEventAggregator(max_tracks=2)
+    for index in range(5):
+        aggregator.process_event({"type":"update","after":{"label":"person","id":f"id-{index}","current_zones":["floor"],"score":.8}}, at=100+index)
+    assert len(aggregator.tracks) <= 2
+    aggregator.process_event({"type":"update","after":{"label":"person","id":"x"*200,"current_zones":["floor"],"score":.8}}, at=200)
+    assert len(aggregator.tracks) <= 2

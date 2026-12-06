@@ -11,6 +11,8 @@ import shutil
 from pathlib import Path
 
 from .bundles import copy_bundle
+from .io_utils import read_json_bounded
+from .network_utils import validate_host_port
 
 
 class ManualSyncBackend:
@@ -77,15 +79,23 @@ class LibtorrentSeedDaemon:
             }
         )
         for host, port in dht_nodes or []:
-            self.session.add_dht_node((host, port))
+            self.session.add_dht_node(validate_host_port(host, port))
         self.handles = []
         self.peer_cache_path = Path(peer_cache_path) if peer_cache_path else None
         self.state_dir = Path(state_dir) if state_dir else None
+        if not 1 <= int(upload_rate_limit) <= 100 * 1024 * 1024 or not 1 <= int(download_rate_limit) <= 100 * 1024 * 1024:
+            raise ValueError("torrent rate limits must be 1..100 MiB/s")
         self.upload_rate_limit = int(upload_rate_limit)
         self.download_rate_limit = int(download_rate_limit)
         self.known_peers: list[tuple[str, int]] = []
         if self.peer_cache_path and self.peer_cache_path.exists():
-            self.known_peers = [tuple(x) for x in json.loads(self.peer_cache_path.read_text())]
+            raw_peers = read_json_bounded(self.peer_cache_path, 65536)
+            self.known_peers = []
+            for item in raw_peers[:512] if isinstance(raw_peers, list) else []:
+                try:
+                    self.known_peers.append(validate_host_port(str(item[0]), int(item[1])))
+                except (IndexError, TypeError, ValueError):
+                    continue
         self.manifest_path = self.state_dir / "seeds.json" if self.state_dir else None
         if self.state_dir:
             (self.state_dir / "torrents").mkdir(parents=True, exist_ok=True)
@@ -114,7 +124,7 @@ class LibtorrentSeedDaemon:
         shutil.copyfile(torrent_path, persisted_torrent)
         entries = []
         if self.manifest_path.exists():
-            entries = json.loads(self.manifest_path.read_text())
+            entries = read_json_bounded(self.manifest_path, 262144)
         entries = [entry for entry in entries if entry.get("bundle_dir") != str(bundle_dir)]
         entries.append({"bundle_dir": str(bundle_dir), "torrent_path": str(persisted_torrent)})
         self.manifest_path.write_text(json.dumps(entries, indent=2, sort_keys=True))
@@ -123,7 +133,7 @@ class LibtorrentSeedDaemon:
         if not self.state_dir or not self.manifest_path or not self.manifest_path.exists():
             return 0
         restored = 0
-        for entry in json.loads(self.manifest_path.read_text()):
+        for entry in read_json_bounded(self.manifest_path, 262144):
             bundle_dir = Path(entry["bundle_dir"])
             torrent_path = Path(entry["torrent_path"])
             if bundle_dir.exists() and torrent_path.exists():
@@ -147,7 +157,7 @@ class LibtorrentSeedDaemon:
         return result
 
     def add_peer(self, host: str, port: int) -> None:
-        peer = (host, int(port))
+        peer = validate_host_port(host, port)
         if peer not in self.known_peers:
             self.known_peers.append(peer)
         for handle in self.handles:
@@ -182,6 +192,8 @@ class LibtorrentSeedDaemon:
         return connected
 
     def set_rate_limits(self, upload_rate_limit: int, download_rate_limit: int) -> None:
+        if not 1 <= int(upload_rate_limit) <= 100 * 1024 * 1024 or not 1 <= int(download_rate_limit) <= 100 * 1024 * 1024:
+            raise ValueError("torrent rate limits must be 1..100 MiB/s")
         self.upload_rate_limit = int(upload_rate_limit)
         self.download_rate_limit = int(download_rate_limit)
         settings = self.session.get_settings()
