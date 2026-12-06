@@ -1,29 +1,441 @@
 {
-  "world": "booth-instrument-panel",
-  "mode": "operate",
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T02:38:35.260609+00:00",
+  "title": "Design System: RoomPulse Operator",
   "seededFrom": "inferred-full-roadmap-build",
-  "tokens": {
-    "color": {
-      "ink": "#070a0f",
-      "booth": "#0c1118",
-      "panel": "#111923",
-      "panelStrong": "#162230",
-      "line": "#263445",
-      "text": "#edf4f7",
-      "muted": "#9fb0bd",
-      "signal": "#43d7c8",
-      "warn": "#e5a64f",
-      "risk": "#e5637a",
-      "violet": "#9b7ede",
-      "focus": "#f5d76e"
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#070a0f",
+        "tonalRamp": [
+          "#030507",
+          "#070a0f",
+          "#0c1118",
+          "#111923",
+          "#162230",
+          "#263445",
+          "#9fb0bd",
+          "#edf4f7"
+        ]
+      },
+      "booth": {
+        "role": "neutral",
+        "displayName": "Booth",
+        "canonical": "#0c1118",
+        "tonalRamp": [
+          "#04070b",
+          "#0c1118",
+          "#111923",
+          "#162230",
+          "#263445",
+          "#506274",
+          "#9fb0bd",
+          "#edf4f7"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#111923",
+        "tonalRamp": [
+          "#070a0f",
+          "#0c1118",
+          "#111923",
+          "#162230",
+          "#263445",
+          "#3d5064",
+          "#9fb0bd",
+          "#edf4f7"
+        ]
+      },
+      "panel-strong": {
+        "role": "neutral",
+        "displayName": "Raised Panel",
+        "canonical": "#162230",
+        "tonalRamp": [
+          "#0c1118",
+          "#111923",
+          "#162230",
+          "#1f2f42",
+          "#263445",
+          "#506274",
+          "#9fb0bd",
+          "#edf4f7"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Instrument Line",
+        "canonical": "#263445",
+        "tonalRamp": [
+          "#0c1118",
+          "#162230",
+          "#202c3a",
+          "#263445",
+          "#334254",
+          "#506274",
+          "#9fb0bd",
+          "#edf4f7"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Primary Text",
+        "canonical": "#edf4f7",
+        "tonalRamp": [
+          "#263445",
+          "#506274",
+          "#75879a",
+          "#9fb0bd",
+          "#c0ccd5",
+          "#dce6eb",
+          "#edf4f7",
+          "#ffffff"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Text",
+        "canonical": "#9fb0bd",
+        "tonalRamp": [
+          "#263445",
+          "#3d5064",
+          "#617387",
+          "#8496a6",
+          "#9fb0bd",
+          "#c0ccd5",
+          "#dce6eb",
+          "#edf4f7"
+        ]
+      },
+      "signal": {
+        "role": "primary",
+        "displayName": "Live Signal",
+        "canonical": "#43d7c8",
+        "tonalRamp": [
+          "#06211f",
+          "#0b3835",
+          "#125550",
+          "#1c756f",
+          "#2ba99c",
+          "#43d7c8",
+          "#65e5d8",
+          "#c9fff6"
+        ]
+      },
+      "signal-dim": {
+        "role": "primary",
+        "displayName": "Dim Signal",
+        "canonical": "#1c756f",
+        "tonalRamp": [
+          "#06211f",
+          "#0b3835",
+          "#125550",
+          "#1c756f",
+          "#2ba99c",
+          "#43d7c8",
+          "#65e5d8",
+          "#c9fff6"
+        ]
+      },
+      "signal-hover": {
+        "role": "primary",
+        "displayName": "Live Signal Hover",
+        "canonical": "#65e5d8",
+        "tonalRamp": [
+          "#0b3835",
+          "#125550",
+          "#1c756f",
+          "#2ba99c",
+          "#43d7c8",
+          "#65e5d8",
+          "#91f0e6",
+          "#d8fffa"
+        ]
+      },
+      "warn": {
+        "role": "tertiary",
+        "displayName": "Warning Amber",
+        "canonical": "#e5a64f",
+        "tonalRamp": [
+          "#241404",
+          "#472a08",
+          "#6b410e",
+          "#925813",
+          "#bc7e2c",
+          "#e5a64f",
+          "#f0c47c",
+          "#ffe7ba"
+        ]
+      },
+      "risk": {
+        "role": "tertiary",
+        "displayName": "Safety Red",
+        "canonical": "#e5637a",
+        "tonalRamp": [
+          "#2a0710",
+          "#57101f",
+          "#821c31",
+          "#9f2f45",
+          "#bd3c54",
+          "#e5637a",
+          "#f092a2",
+          "#ffd8de"
+        ]
+      },
+      "risk-strong": {
+        "role": "tertiary",
+        "displayName": "Emergency Deep Red",
+        "canonical": "#9f2f45",
+        "tonalRamp": [
+          "#2a0710",
+          "#57101f",
+          "#821c31",
+          "#9f2f45",
+          "#bd3c54",
+          "#e5637a",
+          "#f092a2",
+          "#ffd8de"
+        ]
+      },
+      "risk-hover": {
+        "role": "tertiary",
+        "displayName": "Emergency Hover Red",
+        "canonical": "#bd3c54",
+        "tonalRamp": [
+          "#2a0710",
+          "#57101f",
+          "#821c31",
+          "#9f2f45",
+          "#bd3c54",
+          "#e5637a",
+          "#f092a2",
+          "#ffd8de"
+        ]
+      },
+      "violet": {
+        "role": "secondary",
+        "displayName": "Violet Instrument Accent",
+        "canonical": "#9b7ede",
+        "tonalRamp": [
+          "#171029",
+          "#2b1e4f",
+          "#403075",
+          "#59469a",
+          "#7660bd",
+          "#9b7ede",
+          "#bda8ee",
+          "#e7ddff"
+        ]
+      },
+      "focus": {
+        "role": "neutral",
+        "displayName": "Focus Gold",
+        "canonical": "#f5d76e",
+        "tonalRamp": [
+          "#2b1f04",
+          "#59400a",
+          "#866314",
+          "#b78923",
+          "#d7ad3f",
+          "#f5d76e",
+          "#ffe99a",
+          "#fff6cf"
+        ]
+      },
+      "control-ink": {
+        "role": "neutral",
+        "displayName": "Control Ink",
+        "canonical": "#06100f",
+        "tonalRamp": [
+          "#020606",
+          "#06100f",
+          "#0c1118",
+          "#111923",
+          "#162230",
+          "#263445",
+          "#9fb0bd",
+          "#edf4f7"
+        ]
+      },
+      "emergency-text": {
+        "role": "neutral",
+        "displayName": "Emergency Text",
+        "canonical": "#fff4f6",
+        "tonalRamp": [
+          "#57101f",
+          "#9f2f45",
+          "#e5637a",
+          "#f092a2",
+          "#ffd8de",
+          "#ffe8eb",
+          "#fff4f6",
+          "#ffffff"
+        ]
+      }
     },
-    "type": {
-      "body": "operational sans-serif",
-      "data": "tabular monospace for measurements and identifiers"
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Dashboard product title only."
+      },
+      "state": {
+        "displayName": "State",
+        "purpose": "Current room classification."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Operational copy and controls."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Measurements, identifiers, metadata, and audit evidence."
+      },
+      "compact": {
+        "displayName": "Compact",
+        "purpose": "Node posture, panel counts, grouped section labels, and compact status text."
+      },
+      "secondary": {
+        "displayName": "Secondary",
+        "purpose": "Meter labels, explanatory notes, and emergency consequence copy."
+      },
+      "footer": {
+        "displayName": "Footer",
+        "purpose": "Persistent privacy posture footnote."
+      },
+      "audit": {
+        "displayName": "Audit",
+        "purpose": "Audit-chain verification outcome."
+      }
     },
-    "shape": {
-      "panelEdge": "1px defined line",
-      "depth": "no decorative diffuse card shadows"
+    "shadows": [],
+    "motion": [
+      {
+        "name": "meter-fill",
+        "value": "width .32s ease-out",
+        "purpose": "Communicate room-signal meter changes without decorative motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "tablet",
+        "value": "1120px"
+      },
+      {
+        "name": "mobile",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Control Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Full-width guarded simulation action used for the primary operator task.",
+      "html": "<button class=\"ds-btn-primary\">Run simulated control step</button>",
+      "css": ".ds-btn-primary{width:100%;border:0;color:#06100f;background:var(--signal);padding:13px 16px;font-weight:760;cursor:pointer}.ds-btn-primary:hover{background:#65e5d8}.ds-btn-primary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.ds-btn-primary:disabled{cursor:wait;color:var(--muted);background:var(--panel-strong)}"
+    },
+    {
+      "name": "Emergency Stop Button",
+      "kind": "button",
+      "refersTo": "button-emergency",
+      "description": "Deep-red emergency interlock action; quieter raised-panel treatment when releasing.",
+      "html": "<button class=\"ds-btn-emergency\">Engage emergency stop</button>",
+      "css": ".ds-btn-emergency{border:1px solid var(--risk);padding:10px 12px;color:#fff4f6;background:#9f2f45;cursor:pointer;font-weight:700}.ds-btn-emergency:hover{background:#bd3c54}.ds-btn-emergency:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.ds-btn-emergency:disabled{cursor:wait;opacity:.65}"
+    },
+    {
+      "name": "Instrument Panel",
+      "kind": "card",
+      "refersTo": "panel-instrument",
+      "description": "Rectangular low-light panel using tonal layering and a 1px instrument edge instead of shadow.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-panel-header\"><h2>Room signal</h2><span>event 12</span></header><div class=\"ds-panel-body\">Aggregate room awareness</div></section>",
+      "css": ".ds-panel{border:1px solid var(--line);background:linear-gradient(180deg,rgba(22,34,48,.92),rgba(13,19,27,.96));color:var(--text)}.ds-panel-header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:16px 18px 0}.ds-panel-header h2{margin:0;font-size:1.05rem;letter-spacing:-.01em;font-weight:700}.ds-panel-header span{color:var(--muted);font-family:var(--mono);font-size:.78rem}.ds-panel-body{padding:14px 18px 18px}"
+    },
+    {
+      "name": "Signal Meter",
+      "kind": "custom",
+      "refersTo": "meter-signal",
+      "description": "Compact aggregate-signal meter with textual label, squared track, and numeric output.",
+      "html": "<div class=\"ds-meter\"><label>engagement</label><div class=\"ds-track\"><div class=\"ds-fill\"></div></div><output>62%</output></div>",
+      "css": ".ds-meter{display:grid;grid-template-columns:96px 1fr 46px;align-items:center;gap:12px;font-size:.88rem}.ds-meter label{color:var(--muted)}.ds-track{height:8px;background:#080c12;border:1px solid #202c3a;overflow:hidden}.ds-fill{height:100%;width:62%;background:var(--signal);transition:width .32s ease-out}.ds-meter output{font-family:var(--mono);text-align:right;color:var(--text);font-size:.78rem}"
+    },
+    {
+      "name": "Emergency Interlock Region",
+      "kind": "custom",
+      "refersTo": "emergency-control",
+      "description": "Inline emergency state and action region with explicit consequence copy.",
+      "html": "<div class=\"ds-emergency\"><div><strong>Emergency stop released</strong><p>Engage immediately to block guarded playback and lighting execution.</p></div><button>Engage emergency stop</button></div>",
+      "css": ".ds-emergency{display:grid;grid-template-columns:1fr auto;align-items:center;gap:14px;padding:12px;border:1px solid rgba(229,99,122,.45);background:rgba(229,99,122,.08)}.ds-emergency strong{display:block}.ds-emergency p{margin:2px 0 0;color:var(--muted);font-size:.88rem}.ds-emergency button{border:1px solid var(--risk);padding:10px 12px;color:#fff4f6;background:#9f2f45;font-weight:700}.ds-emergency button:hover{background:#bd3c54}"
+    },
+    {
+      "name": "Node Status Pill",
+      "kind": "chip",
+      "refersTo": "status-pill",
+      "description": "Small monospace strict-serverless posture indicator with live signal dot.",
+      "html": "<div class=\"ds-status\">strict-serverless local node</div>",
+      "css": ".ds-status{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--signal-dim);background:rgba(67,215,200,.08);color:var(--signal);font-family:var(--mono);font-size:.82rem;white-space:nowrap}.ds-status::before{content:\"\";width:8px;height:8px;border-radius:50%;background:var(--signal)}"
+    },
+    {
+      "name": "Empty State",
+      "kind": "custom",
+      "refersTo": "empty-state",
+      "description": "Dashed instrument boundary that teaches the next operator action.",
+      "html": "<div class=\"ds-empty\"><strong>No control events recorded.</strong>The timeline appears after the first simulation or operator-approved control step.</div>",
+      "css": ".ds-empty{color:var(--muted);border:1px dashed #334254;padding:18px;background:rgba(7,10,15,.45)}.ds-empty strong{color:var(--text);display:block;margin-bottom:4px}"
     }
+  ],
+  "narrative": {
+    "northStar": "The Booth Instrument Panel",
+    "overview": "RoomPulse's operator surface is a low-light control-room instrument, not a marketing dashboard or generic SaaS console. It exists for a DJ, venue operator, or technical steward who may be standing in a loud, dark booth and needs to know within seconds what the room is doing, what the control plane intends, whether automation is blocked, and whether local evidence remains intact. The system is dense but quiet. Rectangular panels, exact edges, tabular measurements, and restrained signal color create a supervisory instrument rather than a decorative analytics page.",
+    "keyCharacteristics": [
+      "Dark low-light surfaces with one primary live-signal accent.",
+      "Rectangular instrument panels with defined 1px edges.",
+      "Expressive circular room-state instrument balanced by otherwise quiet rectangular controls.",
+      "Explicit safety, empty, loading, disabled, error, and interlock states.",
+      "Monospace only for measurements, identifiers, metadata, and audit evidence."
+    ],
+    "rules": [
+      {
+        "name": "The Meaning-Before-Color Rule",
+        "body": "Color never carries state by itself: validated, queued, revoked, simulated, guarded, and emergency-stopped states also use explicit text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Red Boundary Rule",
+        "body": "Red is reserved for safety, failure, or emergency authority. It must not be used for decoration, branding emphasis, or ordinary errors that do not affect control safety or evidence integrity.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sans-for-Controls Rule",
+        "body": "Buttons, headings, labels, and operational copy use the operational sans. Monospace appears only where tabular alignment or evidence-like precision is the point.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-Instrument Rule",
+        "body": "Do not add soft SaaS card shadows to operator panels. If a surface needs separation, use a tonal shift or a 1px instrument line.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep the surface dark, rectangular, and scan-first for low-light booth use.",
+      "Do label automation outcomes explicitly: simulated, applied, guarded, queued, validated, revoked, emergency stopped.",
+      "Do use monospace for measurements, artifact IDs, audit evidence, and compact operational metadata.",
+      "Do preserve full-width primary and emergency actions in narrow layouts.",
+      "Do keep emergency consequence copy next to the emergency control."
+    ],
+    "donts": [
+      "Don't turn the dashboard into a marketing page, hero-metrics page, or generic SaaS card grid.",
+      "Don't use red decoratively or make emergency authority visually ambiguous.",
+      "Don't rely on color alone for state, safety, validation, or audit integrity.",
+      "Don't introduce modals for routine operator feedback; use inline banners and panel states.",
+      "Don't add decorative shadows, glassmorphism, emoji icons, or monospace labels where operational sans is clearer."
+    ]
   }
 }
