@@ -15,6 +15,7 @@ def run_control_step(
     context: EnvironmentalContext,
     orchestrator: GuardedPlaybackOrchestrator,
     policy: RuleBasedDJPolicy | None = None,
+    lighting_adapter=None,
     check_resources: bool = True,
 ) -> dict[str, Any]:
     policy = policy or RuleBasedDJPolicy()
@@ -33,10 +34,20 @@ def run_control_step(
     else:
         result = orchestrator.apply(decision)
 
+    lighting_result = None
+    if lighting_adapter is not None:
+        lighting_result = lighting_adapter.apply_policy_decision(decision)
+
     return {
         "room_state": state.model_dump(mode="json"),
         "decision": decision.model_dump(mode="json"),
         "resource": resource_decision.model_dump(mode="json") if resource_decision else None,
+        "lighting_result": None if lighting_result is None else {
+            "applied": lighting_result.applied,
+            "adapter": lighting_result.adapter,
+            "detail": lighting_result.detail,
+            "payload": lighting_result.payload,
+        },
         "playback_result": {
             "applied": result.applied,
             "adapter": result.adapter,

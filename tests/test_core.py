@@ -950,3 +950,49 @@ def test_venue_calibration_fit_and_apply():
     assert calibrated.occupancy > zone.occupancy
     assert calibrated.density >= zone.density
     assert calibration_summary(profile)["zones"]["floor"]["sample_count"] == 3
+
+
+def test_operator_dashboard_served_and_audit_chain_verifies(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from roompulse_core.api import create_app
+
+    secret, _ = generate_keypair()
+    store = NodeStore(tmp_path / "dashboard.sqlite3")
+    publish_local_artifact(make_artifact(secret), store)
+    client = TestClient(create_app(store))
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "RoomPulse operator" in page.text
+    assert "strict-serverless" in page.text
+    audit = client.get("/audit/verify").json()
+    assert audit["valid"] is True
+    assert audit["entry_count"] >= 1
+    store.close()
+
+
+def test_sensor_fusion_combines_camera_and_wifi_without_summing_same_people():
+    from roompulse_core.fusion import fuse_zone_metrics
+    from roompulse_core.room_state import ZoneMetrics, ZoneRole
+
+    camera = ZoneMetrics(zone_id="floor", role=ZoneRole.DANCEFLOOR, occupancy=10, active_ratio=.5, motion_energy=.6, beat_alignment=.7, phase_coherence=.4, density=.2, turbulence=.1, entries=2, camera_confidence=.8)
+    wifi = ZoneMetrics(zone_id="floor", role=ZoneRole.OTHER, occupancy=12, active_ratio=.4, motion_energy=.4, beat_alignment=0, phase_coherence=0, density=.3, turbulence=.2, entries=1, camera_confidence=.5)
+    fused = fuse_zone_metrics([camera, wifi])[0]
+    assert 10 <= fused.occupancy <= 12
+    assert fused.entries == 2
+    assert fused.camera_confidence > camera.camera_confidence
+    assert fused.role == ZoneRole.DANCEFLOOR
+
+
+def test_control_loop_can_include_guarded_lighting_result():
+    from roompulse_core.control_loop import run_control_step
+    from roompulse_core.lighting import ArtNetLightingAdapter, LightingSceneMapping
+    from roompulse_core.playback import GuardedPlaybackOrchestrator, SimulatedPlaybackAdapter
+    from roompulse_core.room_state import EnvironmentalContext, ZoneMetrics, ZoneRole
+
+    zone = ZoneMetrics(zone_id="floor", role=ZoneRole.DANCEFLOOR, occupancy=20, active_ratio=.55, motion_energy=.6, beat_alignment=.65, phase_coherence=.55, density=.2, turbulence=.1, camera_confidence=.9)
+    lighting = ArtNetLightingAdapter(mapping=LightingSceneMapping(intensify_scene={1:255}, dry_run=True))
+    result = run_control_step([zone], EnvironmentalContext(track_section="buildup"), GuardedPlaybackOrchestrator(SimulatedPlaybackAdapter()), lighting_adapter=lighting, check_resources=False)
+    assert result["lighting_result"]["adapter"] == "artnet-lighting"
+    assert "dry_run" in result["lighting_result"]["detail"]

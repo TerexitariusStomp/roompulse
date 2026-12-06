@@ -214,6 +214,19 @@ class NodeStore:
             )
         return entry_hash
 
+    def verify_audit_chain(self) -> dict[str, Any]:
+        rows = self.db.execute("SELECT * FROM audit_log ORDER BY seq ASC").fetchall()
+        prev_hash = "0" * 64
+        for row in rows:
+            material = "\x1f".join([
+                row["at"], row["actor"], row["action"], row["artifact_id"] or "", row["payload_json"], prev_hash
+            ])
+            expected = sha256_text(material)
+            if row["prev_hash"] != prev_hash or row["entry_hash"] != expected:
+                return {"valid": False, "entry_count": len(rows), "broken_seq": row["seq"]}
+            prev_hash = row["entry_hash"]
+        return {"valid": True, "entry_count": len(rows), "broken_seq": None}
+
     def audit_entries(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?", (max(1, min(limit, 500)),)

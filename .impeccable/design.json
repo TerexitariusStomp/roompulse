@@ -1,0 +1,29 @@
+{
+  "world": "booth-instrument-panel",
+  "mode": "operate",
+  "seededFrom": "inferred-full-roadmap-build",
+  "tokens": {
+    "color": {
+      "ink": "#070a0f",
+      "booth": "#0c1118",
+      "panel": "#111923",
+      "panelStrong": "#162230",
+      "line": "#263445",
+      "text": "#edf4f7",
+      "muted": "#9fb0bd",
+      "signal": "#43d7c8",
+      "warn": "#e5a64f",
+      "risk": "#e5637a",
+      "violet": "#9b7ede",
+      "focus": "#f5d76e"
+    },
+    "type": {
+      "body": "operational sans-serif",
+      "data": "tabular monospace for measurements and identifiers"
+    },
+    "shape": {
+      "panelEdge": "1px defined line",
+      "depth": "no decorative diffuse card shadows"
+    }
+  }
+}

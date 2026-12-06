@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib import resources
 from typing import Any
 
 from .agent import RoomPulseAgentService
@@ -19,6 +20,13 @@ def create_app(store: NodeStore):
         raise RuntimeError("install roompulse-core[api] for the operator API") from exc
 
     app = FastAPI(title="RoomPulse local operator API", version="0.1.0")
+
+    @app.get("/", include_in_schema=False)
+    def dashboard():
+        from fastapi.responses import HTMLResponse
+
+        html = resources.files("roompulse_core.static").joinpath("dashboard.html").read_text()
+        return HTMLResponse(html)
     service = RoomPulseAgentService(store)
 
     @app.get("/health")
@@ -48,6 +56,11 @@ def create_app(store: NodeStore):
             check_resources=False,
         )
         store.record_control_event(control_event_payload(result), None)
+        store.audit(
+            "operator-api",
+            "control-step-simulated",
+            {"action": result["decision"]["action"], "adapter": result["playback_result"]["adapter"]},
+        )
         return result
 
     @app.get("/control-events")
@@ -57,5 +70,9 @@ def create_app(store: NodeStore):
     @app.get("/audit")
     def audit(limit: int = 50) -> dict[str, Any]:
         return {"results": store.audit_entries(limit)}
+
+    @app.get("/audit/verify")
+    def audit_verify() -> dict[str, Any]:
+        return store.verify_audit_chain()
 
     return app
