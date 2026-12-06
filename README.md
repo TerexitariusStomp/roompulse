@@ -2,66 +2,176 @@
 
 RoomPulse is an offline-first, privacy-preserving, AGPL-3.0-or-later adaptive music control-plane prototype for physical venues.
 
-The current implementation is an early vertical slice of the decentralized control plane, not a deployable nightclub product.
+It is strict-serverless: no required central server, tracker, cloud bucket, relay, hosted update service, or remote control authority. Manual bundle export/import is always available as the degraded synchronization mode. Optional libtorrent/DHT exchange is scoped behind explicit local configuration.
 
-## Implemented foundations
+The repository now contains tested implementations for the full prototype roadmap. It is still a prototype foundation, not a venue-certified production system: live deployment still requires venue-specific validation, legal/privacy review, music-licensing review, commissioning, and operator-controlled rollout.
 
-- signed, privacy-gated public-anonymized artifacts;
-- canonical artifact identity, Ed25519 verification, and bundle hash validation;
-- SQLite catalog, FTS search, publication queue, control-event history, and hash-chained audit log;
-- manual/offline bundle replication plus an optional libtorrent backend boundary;
-- scoped AI-agent service with proposal-only contribution behavior and optional MCP adapter;
-- capability-first zone-metrics input normalization;
-- transparent multi-zone room-state estimation heuristics;
-- safety-first DJ-craft policy baseline;
-- resource governor protecting live DJ/audio workloads;
-- guarded playback adapter boundary, a simulated adapter, and a minimal official VirtualDJ Network Control HTTP client;
-- robust coordinatewise-median prototype aggregation for small federated model updates;
-- delayed reward calculation and local control-event history;
-- license audit and approximate first-party-code ratio gates.
+## Implemented roadmap coverage
 
-## Explicitly not implemented yet
+### Privacy-preserving federated artifacts
 
-- full ONVIF/Frigate/ModelPipe production ingestion (basic RTSP/OpenCV motion input exists);
-- Wi-Fi sensing;
-- production persistent BitTorrent seeding daemon, BEP44 catalog heads, peer-cache recovery, and bandwidth governance;
-- production federated validation, secure aggregation, rollback, and trust policy;
-- real VirtualDJ/Mixxx semantic music-control mappings;
-- full operator dashboard UI (a minimal local API exists);
-- lighting, POS, sound-level, and environmental integrations;
-- causal/experiment validation and venue calibration workflows.
+- Signed canonical artifacts with Ed25519 verification, artifact identity checks, bundle hash validation, and a deterministic public-privacy gate.
+- SQLite catalog, FTS search, publication queue, control-event history, and hash-chained audit log with verification.
+- Trusted publisher/validator policy, artifact-age enforcement, validation-attestation quorum, explicit revocation authority, rollback application, and publication blocking for revoked artifacts.
+- Deterministic replay metrics, validation attestations, section-aware experiment validation, and difference-in-differences evidence summaries.
+- Threshold secret-sharing primitives for small fixed-point federated model updates. This is a cryptographic building block, not a complete asynchronous secure-aggregation protocol.
+- Robust coordinatewise-median prototype aggregation for small numeric model updates.
 
-Do not connect this prototype to a live crowd or playback system without further implementation, testing, legal review, privacy review, and operator-controlled deployment.
+### Aggregate-only perception and venue sensing
 
-## Development
+- Capability-first zone-metrics normalization shared by camera/NVR/vendor inputs.
+- RTSP/OpenCV motion baseline for offline experimentation.
+- ONVIF event parsing/pulling, Frigate-style event aggregation, ModelPipe JSONL normalization, and rejection of snapshots, clips, faces, embeddings, track IDs, and device identifiers at the input boundary.
+- Aggregate Wi-Fi CSI/radar-style sensing normalization with per-device identifier rejection.
+- Confidence-weighted multi-sensor fusion that avoids summing the same people across overlapping camera/Wi-Fi observations.
+- Aggregate-only sound-level, environmental, lighting-feedback, and POS-pressure normalization. POS/customer identifiers, precise transaction timestamps, payment data, raw audio, precise location, and device identifiers are rejected.
+- Transparent venue calibration profiles fitted from aggregate manual-versus-sensor occupancy observations.
+
+### Guarded venue control
+
+- Multi-zone room-state estimation with participation, beat alignment, coherence, density, turbulence, confidence, and safety-risk heuristics.
+- Safety-first DJ-craft policy baseline with explicit transition timing, bounded intensity, suppression rules, and human-confirmation requirements.
+- Resource governor protecting live DJ/audio workloads from background synchronization.
+- Guarded playback adapter boundary, simulated adapter, official VirtualDJ Network Control HTTP client, and binary OSC 1.0 Mixxx adapter.
+- Semantic playback mapping validation: explicit command slots, allow/deny validation, transition timing validation, bounded intensity, human-confirmation blocking, and dry-run defaults.
+- Explicit Art-Net DMX lighting integration with validated scenes, dry-run defaults, and optional guarded control-loop wiring.
+- Local operator dashboard showing aggregate room state, control events, guarded simulation, publication queue, catalog status, and audit-chain integrity.
+
+### Strict-serverless distribution
+
+- Manual signed-bundle export/import and copy replication.
+- Optional trackerless libtorrent bundle backend.
+- Persistent seed manifest recovery, direct-peer cache refresh/reconnect, seed pause/resume, bandwidth caps, and resource-governor integration.
+- Privacy-scanned BEP44 mutable catalog-head payload construction plus a libtorrent DHT client boundary.
+- Direct-peer torrent download fallback without trackers or relays. DHT bootstrapping still requires reachable explicitly configured DHT nodes or peers.
+
+## Operator dashboard
+
+Start the local API/dashboard with an existing or new catalog store:
 
 ```bash
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e '.[dev,mcp,perception,mqtt,api,torrent]'
-uv lock
-uv run pytest
-uv run ruff check src tests scripts
-uv run python scripts/license_audit.py
-uv run python scripts/first_party_ratio.py
-uv run python scripts/offline_demo.py
-uv run python scripts/control_demo.py
+uv run roompulse serve-api --host 127.0.0.1 --port 8787
 ```
 
-Useful commands:
+Open `http://127.0.0.1:8787/`. The dashboard is local-first and dependency-free. It displays aggregate state only; the control button runs the simulated guarded playback adapter and does not execute real playback or lighting.
+
+Design and product context are recorded in `DESIGN.md`, `.impeccable/design.json`, and `PRODUCT.md`.
+
+## Command workflows
+
+### Keys, artifacts, replication, and catalog
 
 ```bash
 uv run roompulse keygen
 uv run roompulse publish-sample --secret <secret-key>
 uv run roompulse search aggregate
+uv run roompulse queue
+uv run roompulse audit
 uv run roompulse export <artifact-id> ./bundles
-uv run roompulse import-bundle ./bundles/<bundle> --trusted-key <publisher-public-key>
-uv run roompulse serve-mcp --agent-scope public-read
+uv run roompulse import-bundle ./bundles/<bundle> \
+  --trusted-key <publisher-public-key> \
+  --trusted-revoker <revoker-public-key>
 ```
 
-The default network posture is strict-serverless. Manual export/import is the always-available degraded synchronization mode; libtorrent integration is isolated behind an optional backend interface.
+`--trusted-key` controls catalog adoption trust. `--trusted-revoker` is separate: an artifact publisher may revoke its own artifact, but third-party revocations are ignored unless the revoker is explicitly trusted. Revoked artifacts cannot enter the publication queue.
 
-## Safety/privacy posture
+### Sensor fusion and calibration
 
-Publish only public-anonymized signed artifacts. Raw media, identity-bearing fields, persistent device identifiers, exact timestamps, precise location, floor plans, POS/customer data, and executable peer payloads are blocked by the deterministic privacy gate. The gate is necessary but not sufficient: anonymity, privacy-unit correctness, differential privacy, consent, music licensing, and local law still require independent review.
+`fuse-metrics` accepts a JSON list of aggregate zone metrics:
 
-AI agents are untrusted helpers. They can inspect public artifacts and submit signed proposals only when explicitly scoped; they cannot bypass publication, safety, autonomy, or human-confirmation gates.
+```bash
+uv run roompulse fuse-metrics zone-metrics.json
+```
+
+`calibrate` accepts a JSON list such as:
+
+```json
+[
+  {"zone_id": "floor", "sensor_occupancy": 8, "manual_occupancy": 10, "observed_capacity": 40},
+  {"zone_id": "floor", "sensor_occupancy": 10, "manual_occupancy": 12, "observed_capacity": 40}
+]
+```
+
+Then run:
+
+```bash
+uv run roompulse calibrate calibration-observations.json
+```
+
+The output includes the transparent profile and a compact summary. Calibration changes local aggregate estimates; it does not rewrite raw sensor history.
+
+### Experiment evidence
+
+`experiment-summary` accepts local aggregate observations containing `unit_key`, `arm`, `period`, `track_section`, `engagement_score`, and optional `confidence`:
+
+```bash
+uv run roompulse experiment-summary experiment-observations.json --min-units-per-arm 2
+```
+
+The result is difference-in-differences evidence over aggregate section/time windows. It is not proof of causality and must not use person identifiers as units.
+
+### Torrent seeding and catalog heads
+
+Create a trackerless torrent for a bundle:
+
+```bash
+uv run roompulse make-torrent ./bundles/<bundle> var/roompulse/seeds/bundle.torrent
+```
+
+Start the persistent seed-daemon boundary:
+
+```bash
+uv run roompulse seed-daemon \
+  --bundle-dir ./bundles/<bundle> \
+  --torrent var/roompulse/seeds/bundle.torrent \
+  --state-dir var/roompulse/seeds \
+  --peer-cache var/roompulse/seeds/peers.json \
+  --run-seconds 60
+```
+
+Use `--dht-node host:port` for explicitly known bootstrap nodes when needed. The daemon persists seed manifests and peer-cache hints, applies bandwidth caps, and can pause background seeding when the resource governor says the host is busy.
+
+Build a privacy-scanned catalog-head payload:
+
+```bash
+uv run roompulse catalog-head-payload <catalog-artifact-id> \
+  --catalog-torrent-infohash <hex-infohash> \
+  --sequence-hint 1
+```
+
+The BEP44 client boundary is in `roompulse_core.catalog_head`; catalog heads contain small public metadata pointers only, never artifacts, precise timestamps, private venue state, or executable peer payloads.
+
+## Development and verification
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -e '.[dev,mcp,perception,mqtt,api,torrent]'
+uv lock
+uv run pytest -q
+uv run ruff check src tests scripts
+uv run python scripts/license_audit.py
+uv run python scripts/first_party_ratio.py
+uv run python scripts/offline_demo.py
+uv run python scripts/control_demo.py
+uv build --wheel
+```
+
+## Safety and privacy posture
+
+Publish only public-anonymized signed artifacts. Raw media, identity-bearing fields, persistent device identifiers, exact timestamps, precise location, floor plans, POS/customer data, and executable peer payloads are blocked by the deterministic privacy gate. The gate is necessary but not sufficient: anonymity, privacy-unit correctness, differential privacy, consent, music licensing, accessibility, lighting safety, and local law still require independent review.
+
+AI agents are untrusted proposal/validation helpers. They can inspect public artifacts and submit signed proposals only when explicitly scoped; they cannot bypass publication, privacy, safety, revocation, resource, or human-confirmation gates.
+
+Playback and lighting mappings are dry-run by default. Before any real execution, an operator must explicitly configure and validate venue-specific semantic mappings, transition timing, intensity bounds, emergency-stop behavior, and human override procedures.
+
+## Remaining production hardening
+
+The roadmap implementation is complete at the prototype-boundary level, but these items remain required before live deployment claims:
+
+- vendor-specific field validation for each camera/NVR/analytics deployment;
+- venue-specific playback and lighting commissioning with real emergency-stop tests;
+- federated secure-aggregation protocol orchestration beyond the threshold-share primitive;
+- large-scale NAT/DHT connectivity measurement and deployment-specific peer bootstrap operations;
+- independent privacy, security, accessibility, music-licensing, and local legal review;
+- longitudinal venue calibration and causal evaluation with sufficient aggregate sample sizes;
+- release engineering, SBOM generation, dependency pinning review, and operational runbooks.

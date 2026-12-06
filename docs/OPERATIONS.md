@@ -1,0 +1,67 @@
+# RoomPulse prototype operations runbook
+
+This runbook is for local prototype operation. It is not a production commissioning checklist.
+
+## Startup
+
+1. Install the development environment using the commands in `README.md`.
+2. Initialize or select a catalog store. The default is `var/roompulse/catalog.sqlite3`.
+3. Start the local dashboard:
+
+   ```bash
+   uv run roompulse serve-api --host 127.0.0.1 --port 8787
+   ```
+
+4. Open `http://127.0.0.1:8787/` and confirm the audit chain reports `Chain verified`.
+
+The dashboard control button is simulation-only. Real playback and lighting adapters remain dry-run unless explicitly configured in code/deployment policy.
+
+## Artifact replication
+
+Manual replication is the baseline and must always work:
+
+1. Publish or ingest a signed artifact on node A.
+2. Export it with `uv run roompulse export <artifact-id> ./bundles`.
+3. Copy the bundle to node B by any operator-approved medium.
+4. Import it with `uv run roompulse import-bundle <bundle> --trusted-key <publisher-public-key>`.
+5. Confirm the receiving node catalog contains the artifact and the audit chain verifies.
+
+Optional torrent replication is additional, not required. Keep bandwidth caps low on audio/control hosts and pause seeding during live performance resource pressure.
+
+## Trust and rollback
+
+- Treat publisher keys, validator keys, and revoker keys as separate authorities.
+- Do not make every accepted publisher a revoker.
+- Revocations are honored when signed by the target artifact publisher or an explicitly trusted revoker.
+- Replaying a revoked artifact does not erase the revocation; ingestion rechecks stored revocation artifacts.
+- Revoked artifacts must not be queued for publication.
+
+## Sensing boundaries
+
+Adapters may consume venue-local camera/NVR/analytics events, Wi-Fi aggregate features, sound pressure levels, environmental measurements, and POS pressure. They must emit only zone-level aggregates into the control plane.
+
+Never wire raw frames, clips, face embeddings, track IDs, device identifiers, payment/customer identifiers, precise transaction times, raw audio, precise location, or floor plans into artifacts or peer payloads.
+
+## Calibration workflow
+
+1. Collect aggregate manual occupancy counts and simultaneous sensor occupancy counts per zone.
+2. Store them locally as JSON using the schema shown in `README.md`.
+3. Run `uv run roompulse calibrate observations.json`.
+4. Review scale, capacity, confidence scale, and sample counts before applying a profile.
+5. Re-fit after room layout, camera angle, sensor placement, or crowd-capacity changes.
+
+## Experiment workflow
+
+1. Define treatment/control assignment over aggregate section/time windows, never people.
+2. Keep baseline and follow-up observations local.
+3. Run `uv run roompulse experiment-summary observations.json`.
+4. Treat results as evidence only. Small samples, weak section balance, or crossing confidence intervals are inconclusive.
+5. Publish only aggregate validation attestations; do not publish unit keys or raw observations.
+
+## Incident response
+
+1. Put playback and lighting integrations back into dry-run or disable execution.
+2. Record local audit evidence.
+3. Revoke bad artifacts using an authorized publisher/revoker key.
+4. Stop seed daemon processes if network or host pressure is implicated.
+5. Verify `uv run roompulse audit` and `/audit/verify` before resuming experiments.
