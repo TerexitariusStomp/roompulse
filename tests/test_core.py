@@ -504,3 +504,16 @@ def test_trust_quorum_controls_model_adoption(tmp_path):
     policy = TrustPolicy(accepted_publishers={model_pub}, accepted_validators={val_pub}, validator_quorum=1)
     assert evaluate_model_artifact(model, [att], policy).adopt is True
     assert evaluate_model_artifact(model, [], policy).adopt is False
+
+
+def test_validation_and_rollback_artifact_helpers():
+    from roompulse_core.rollback import create_rollback
+    from roompulse_core.validation import create_validation_attestation
+    secret, _ = generate_keypair()
+    target = make_artifact(secret)
+    att = create_validation_attestation(secret, target.artifact_id, "pass", {"score": 0.9})
+    rb = create_rollback(secret, target.artifact_id, None, "failed validation")
+    assert att.content.artifact_type == "validation_attestation"
+    assert target.artifact_id in att.content.provenance.source_artifact_ids
+    assert rb.content.artifact_type == "revocation"
+    assert rb.content.payload["revoked_artifact_id"] == target.artifact_id
