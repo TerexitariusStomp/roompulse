@@ -731,3 +731,64 @@ def test_wifi_sensing_rejects_device_identifiers_and_normalizes_aggregate(tmp_pa
     path = tmp_path / "wifi.jsonl"
     path.write_text('{"zone":"floor","presence_count":3,"doppler_energy":0.4}\n')
     assert WiFiSensingJSONSource(path).read_zone_metrics()[0].occupancy == 3
+
+
+def test_catalog_head_payload_target_and_privacy_budget():
+    from roompulse_core.catalog_head import (
+        CatalogHeadError,
+        build_catalog_head_payload,
+        catalog_head_target_id,
+        ed25519_bep44_key_bytes,
+    )
+
+    secret, public = generate_keypair()
+    private_key, public_key = ed25519_bep44_key_bytes(secret)
+    assert len(private_key) == 64
+    assert len(public_key) == 32
+    assert catalog_head_target_id(public) == catalog_head_target_id(public)
+    payload = build_catalog_head_payload("artifact", "abc123", 7)
+    assert payload["schema"] == "roompulse.catalog-head.v1"
+    with pytest.raises(CatalogHeadError):
+        build_catalog_head_payload("artifact", peer_hints=[{"endpoint":"192.168.1.20:6881"}])
+
+
+def test_catalog_head_publish_call_accepts_roompulse_ed25519_key():
+    pytest.importorskip("libtorrent")
+    from roompulse_core.catalog_head import DHTCatalogHeadClient, build_catalog_head_payload
+
+    secret, _ = generate_keypair()
+    client = DHTCatalogHeadClient()
+    try:
+        target = client.publish(secret, build_catalog_head_payload("artifact"))
+        assert len(target) == 40
+    finally:
+        del client.session
+
+
+def test_persistent_seed_daemon_restores_manifest_and_applies_resource_pause(tmp_path):
+    pytest.importorskip("libtorrent")
+    from roompulse_core.resource import ResourceDecision, ResourceMode
+    from roompulse_core.torrenting import LibtorrentSeedDaemon
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "artifact.json").write_text("{}")
+    state = tmp_path / "seed-state"
+    cache = tmp_path / "peers.json"
+    daemon = LibtorrentSeedDaemon(listen_port=0, peer_cache_path=cache, state_dir=state)
+    try:
+        torrent = tmp_path / "bundle.torrent"
+        daemon.seed_bundle(bundle, torrent)
+        assert (state / "seeds.json").exists()
+        decision = ResourceDecision(mode=ResourceMode.DEGRADED, perception_fps_scale=0.5, pause_seeding=True, defer_training=True, rationale="test")
+        assert daemon.apply_resource_decision(decision)["seeding_paused"] is True
+        daemon.refresh_peer_cache()
+    finally:
+        daemon.stop()
+
+    restored = LibtorrentSeedDaemon(listen_port=0, peer_cache_path=cache, state_dir=state)
+    try:
+        assert restored.restore_persistent_seeds() == 1
+        assert restored.status()[0]["name"] == "bundle"
+    finally:
+        restored.stop()

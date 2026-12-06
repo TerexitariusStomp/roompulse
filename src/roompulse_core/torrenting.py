@@ -6,6 +6,8 @@ libtorrent backend is optional because Python packaging support varies by platfo
 
 from __future__ import annotations
 
+import json
+import shutil
 from pathlib import Path
 
 from .bundles import copy_bundle
@@ -39,9 +41,8 @@ class LibtorrentBackend:
         """
         lt = self.lt
         root = Path(bundle_dir).resolve()
-        fs = lt.file_storage()
-        lt.add_files(fs, str(root))
-        creator = lt.create_torrent(fs)
+        files = lt.list_files(str(root))
+        creator = lt.create_torrent(files)
         creator.set_creator("RoomPulse strict-serverless node")
         parent = str(root.parent)
         lt.set_piece_hashes(creator, parent)
@@ -60,7 +61,7 @@ class LibtorrentSeedDaemon:
     connectivity limitations honestly.
     """
 
-    def __init__(self, listen_port: int = 0, dht_nodes: list[tuple[str, int]] | None = None, upload_rate_limit: int = 256000, download_rate_limit: int = 512000, peer_cache_path: str | Path | None = None) -> None:
+    def __init__(self, listen_port: int = 0, dht_nodes: list[tuple[str, int]] | None = None, upload_rate_limit: int = 256000, download_rate_limit: int = 512000, peer_cache_path: str | Path | None = None, state_dir: str | Path | None = None) -> None:
         backend = LibtorrentBackend()
         self.lt = backend.lt
         self.session = self.lt.session(
@@ -79,12 +80,17 @@ class LibtorrentSeedDaemon:
             self.session.add_dht_node((host, port))
         self.handles = []
         self.peer_cache_path = Path(peer_cache_path) if peer_cache_path else None
+        self.state_dir = Path(state_dir) if state_dir else None
+        self.upload_rate_limit = int(upload_rate_limit)
+        self.download_rate_limit = int(download_rate_limit)
         self.known_peers: list[tuple[str, int]] = []
         if self.peer_cache_path and self.peer_cache_path.exists():
-            import json
             self.known_peers = [tuple(x) for x in json.loads(self.peer_cache_path.read_text())]
+        self.manifest_path = self.state_dir / "seeds.json" if self.state_dir else None
+        if self.state_dir:
+            (self.state_dir / "torrents").mkdir(parents=True, exist_ok=True)
 
-    def seed_bundle(self, bundle_dir: str | Path, torrent_path: str | Path) -> object:
+    def seed_bundle(self, bundle_dir: str | Path, torrent_path: str | Path, remember: bool = True) -> object:
         torrent = LibtorrentBackend().create_torrent_file(bundle_dir, torrent_path)
         params = self.lt.add_torrent_params()
         params.ti = self.lt.torrent_info(str(torrent))
@@ -92,7 +98,38 @@ class LibtorrentSeedDaemon:
         params.flags |= self.lt.torrent_flags.seed_mode
         handle = self.session.add_torrent(params)
         self.handles.append(handle)
+        for peer in self.known_peers:
+            handle.connect_peer(peer)
+        if remember:
+            self.remember_seed(bundle_dir, torrent)
         return handle
+
+    def remember_seed(self, bundle_dir: str | Path, torrent_path: str | Path) -> None:
+        if not self.state_dir or not self.manifest_path:
+            return
+        bundle_dir = Path(bundle_dir).resolve()
+        torrent_path = Path(torrent_path).resolve()
+        safe_name = "".join(char if char.isalnum() or char in "._-" else "_" for char in bundle_dir.name)
+        persisted_torrent = self.state_dir / "torrents" / f"{safe_name}.torrent"
+        shutil.copyfile(torrent_path, persisted_torrent)
+        entries = []
+        if self.manifest_path.exists():
+            entries = json.loads(self.manifest_path.read_text())
+        entries = [entry for entry in entries if entry.get("bundle_dir") != str(bundle_dir)]
+        entries.append({"bundle_dir": str(bundle_dir), "torrent_path": str(persisted_torrent)})
+        self.manifest_path.write_text(json.dumps(entries, indent=2, sort_keys=True))
+
+    def restore_persistent_seeds(self) -> int:
+        if not self.state_dir or not self.manifest_path or not self.manifest_path.exists():
+            return 0
+        restored = 0
+        for entry in json.loads(self.manifest_path.read_text()):
+            bundle_dir = Path(entry["bundle_dir"])
+            torrent_path = Path(entry["torrent_path"])
+            if bundle_dir.exists() and torrent_path.exists():
+                self.seed_bundle(bundle_dir, torrent_path, remember=False)
+                restored += 1
+        return restored
 
     def status(self) -> list[dict[str, object]]:
         result = []
@@ -116,9 +153,60 @@ class LibtorrentSeedDaemon:
         for handle in self.handles:
             handle.connect_peer(peer)
 
+    def refresh_peer_cache(self) -> int:
+        """Collect currently connected peer endpoints for later direct-peer recovery."""
+        count = 0
+        for handle in self.handles:
+            try:
+                peer_info = handle.get_peer_info()
+            except RuntimeError:
+                continue
+            for peer in peer_info:
+                try:
+                    host, port = peer.ip
+                except (AttributeError, TypeError, ValueError):
+                    continue
+                endpoint = (str(host), int(port))
+                if endpoint not in self.known_peers:
+                    self.known_peers.append(endpoint)
+                count += 1
+        self.save_peer_cache()
+        return count
+
+    def restore_cached_peers(self) -> int:
+        connected = 0
+        for peer in self.known_peers:
+            for handle in self.handles:
+                handle.connect_peer(peer)
+                connected += 1
+        return connected
+
+    def set_rate_limits(self, upload_rate_limit: int, download_rate_limit: int) -> None:
+        self.upload_rate_limit = int(upload_rate_limit)
+        self.download_rate_limit = int(download_rate_limit)
+        settings = self.session.get_settings()
+        settings["upload_rate_limit"] = self.upload_rate_limit
+        settings["download_rate_limit"] = self.download_rate_limit
+        self.session.apply_settings(settings)
+
+    def set_seeding_paused(self, paused: bool) -> None:
+        for handle in self.handles:
+            if paused:
+                handle.pause()
+            else:
+                handle.resume()
+
+    def apply_resource_decision(self, decision) -> dict[str, object]:
+        """Apply ResourceGovernor output to background torrent work."""
+        if decision.pause_seeding:
+            self.set_seeding_paused(True)
+            return {"seeding_paused": True, "mode": decision.mode.value}
+        self.set_seeding_paused(False)
+        self.set_rate_limits(self.upload_rate_limit, self.download_rate_limit)
+        return {"seeding_paused": False, "mode": decision.mode.value}
+
     def save_peer_cache(self) -> None:
         if self.peer_cache_path:
-            import json
             self.peer_cache_path.parent.mkdir(parents=True, exist_ok=True)
             self.peer_cache_path.write_text(json.dumps(self.known_peers))
 
