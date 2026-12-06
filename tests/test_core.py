@@ -482,3 +482,25 @@ def test_catalog_snapshot_contains_public_metadata_only(tmp_path):
     assert any(row["artifact_id"] == artifact.artifact_id for row in entries)
     assert "payload" not in entries[0]
     store.close()
+
+
+def test_trust_quorum_controls_model_adoption(tmp_path):
+    from roompulse_core.artifacts import ProvenanceMetadata
+    from roompulse_core.trust import TrustPolicy, evaluate_model_artifact
+
+    model_secret, model_pub = generate_keypair()
+    val_secret, val_pub = generate_keypair()
+    model_content = ArtifactContent(
+        artifact_type="model_update", created_bucket="2026-01-02T03", publisher_pubkey=model_pub,
+        license="AGPL-3.0-or-later", payload={"parameters":{"w":[0.1]}},
+    )
+    model = SignedArtifact.from_content(model_content, [sign_content(model_content, model_secret)])
+    att_content = ArtifactContent(
+        artifact_type="validation_attestation", created_bucket="2026-01-02T03", publisher_pubkey=val_pub,
+        license="AGPL-3.0-or-later", payload={"result":"pass"},
+        provenance=ProvenanceMetadata(source_artifact_ids=[model.artifact_id]),
+    )
+    att = SignedArtifact.from_content(att_content, [sign_content(att_content, val_secret)])
+    policy = TrustPolicy(accepted_publishers={model_pub}, accepted_validators={val_pub}, validator_quorum=1)
+    assert evaluate_model_artifact(model, [att], policy).adopt is True
+    assert evaluate_model_artifact(model, [], policy).adopt is False
